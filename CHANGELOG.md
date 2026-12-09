@@ -1,5 +1,31 @@
 # Histórico de versões
 
+## 0.2.0 — 09/12/2026
+
+- Base réu × processo (etapa 5), conferida em 50 processos sorteados (74 réus): réus achados 74/74, desfecho 68/68, juiz que assinou 49/50 (o caso restante não tem o nome do juiz na sentença).
+- `desfecho`: desfecho principal do réu quando a sentença tem mais de um resultado para ele (condenado por um crime e absolvido por outro = condenação) e `absolvicao_parcial` = 1 nesses casos.
+- Novas categorias de resultado: rejeição da denúncia (art. 395 do CPP) e transação penal.
+- Réu indicado pela posição no dispositivo ("CONDENAR o primeiro ... ABSOLVER o segundo").
+- Decisão citada no texto, fora do dispositivo ou de decisão anterior ("ocorrendo suas respectivas absolvições"), vale só para réu sem decisão no dispositivo e é marcada em `situacao_nome`.
+- Juiz que assinou (`juiz_sentenca`): o lido no texto; sem nome no texto, o "Magistrado" da consulta de julgados (CJPG); sem ele, o juiz da página do processo. O juiz da página é o atual da vara e só concordou com a assinatura em 19,5% das sentenças; o do CJPG, em 93,7%. As três fontes ficam em `juiz_texto`, `juiz_cjpg` e `juiz_pagina`, e a usada em `juiz_origem`.
+- `rodar_anos.bat` roda também as etapas 4b e 5 a cada ano; novo `ler_e_exportar.bat` só relê e exporta, sem acessar o TJSP.
+- Comentários do código sem nomes de pessoas (exemplos com letras: "A B FILHO").
+
+- Etapa 5 (`etapa5_reu_processo.py`, 02/12/2026): nova base `reu_processo.dta`, uma linha por réu em cada processo. Junta os réus da sentença (etapa 4b) e os da página (o mesmo réu vira uma linha só: nome igual ou uma letra por palavra; vale a grafia da página), com desfecho, pena e juiz da primeira sentença com resultado, resultado da última, vara, comarca, distribuição e, em sentença de réu único, RG, filiação e nascimento do texto. Marcada `piloto = 1`.
+- Anos: `ano_distribuicao` e `ano_sentenca` em processos.dta e reu_processo.dta; `ano_janela` (ano da coleta no CJPG) em decisoes.dta e reu_processo.dta.
+- Teste do réu oculto LOGADO (02/12/2026, `validacao/teste_login_reu_oculto.R`): 0 de 16 processos mostram o réu, com ou sem `gateway=true`. O login não revela o réu oculto; nos extintos o nome só está na sentença.
+
+- Etapa 4b (`etapa4b_reu_sentenca.py`, 01/12/2026): grava `reu_sentenca.dta`, uma linha por réu citado em cada sentença, com o resultado do piloto `reu_sentenca.py` (marcado `piloto = 1`) e se o nome bate com o réu da página (`bate_pagina`: igual ou uma letra por palavra). Teste com 500 sentenças: 0 erros, 96% com algum réu achado.
+
+- Nome do réu extraído do texto da sentença (`regras.nomes_reu_texto`): cabeçalho ("Réu:", "Indiciado:", "Sentenciado:"...), 1º parágrafo ("NOME, qualificado nos autos...") e trechos como "extinta a punibilidade de". Nova tabela `nomes_reus.dta` (processo × nome, com a fonte). Em jan–set/2012, processos com nome de réu passaram de 39% para 92%; onde o CPOPG mostra o réu, 91,5% batem.
+- `reu_oculto` passa a valer para todo processo sem linha de réu (antes só pegava o formato com defesa solta; faltavam 5.085 com só o Autor). Nova variável `reu_oculto_formato`.
+- `reus.dta`: a defensoria do réu passa a se chamar `defensoria_reu` (antes `defensoria_x`/`defensoria_y`).
+- Nomes do texto: `confianca` (alta = CPOPG ou cabeçalho da sentença; baixa = só o 1º parágrafo) e `tem_nome_reu_alta` em processos.dta. Fontes "verbo" e "punibilidade" deixam de ser exportadas (63-81% eram outra pessoa). Corrigidos cortes de nome (acento separado da letra; "JORGE" lido como "JO" + "RG"); títulos (Dr., Dra., Promotor) descartados.
+- Teste: juscraper e tjsp (R), sem login, também não mostram o réu oculto (0 de 16). Script `validacao/teste_login_reu_oculto.R` repete o teste logado.
+- Etapa 1: página do CJPG com erro 500 fixo (ex.: 28/09/2012, classe 8657, pág. 12) não para mais o robô. Ele desiste da página depois de 3 tentativas, busca a janela em ordem crescente e segue; a janela fica `ok_quase` se atingir 97%.
+
+- Teste com login no e-SAJ: a página do processo funciona com login, mas a pasta digital (denúncia e documentos) exige a senha do processo, entregue só às partes. Resultado registrado no README.
+
 ## 0.1.0 — 18/11/2026
 
 Primeira versão, testada num piloto (04/09/2023, ação penal ordinária, estado inteiro) e usada na coleta de 2012 do Foro Central Criminal Barra Funda.

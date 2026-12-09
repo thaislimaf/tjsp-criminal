@@ -198,9 +198,16 @@ def ler_processo(cd, brutos):
     defesa_solta = [x for x in partes if re.match(r"^(DEF|ADV)", R.normalizar(x["tipo"]))]
     p.update({
         "n_reus": len(reus),
-        "reu_oculto": int(not reus and bool(defesa_solta)),
-        "algum_reu_preso_hoje": int(any(x["marca_reu_preso"] for x in reus)),
-        "alguma_re_mulher": int(any(x["feminino_pelo_rotulo"] for x in reus)),
+        # Sem linha de réu = nome oculto pelo TJSP. Há dois formatos: só a
+        # defesa aparece solta, ou só o Autor (MP) aparece.
+        "reu_oculto": int(not reus),
+        "reu_oculto_formato": ("" if reus else "defesa_solta" if defesa_solta else "so_autor"),
+        # Marcas que dependem da linha do réu: ficam em branco (não 0) quando
+        # o réu está oculto, porque a marca some junto com o nome.
+        # "Réu Preso" não é a situação de hoje: a marca fica em processos
+        # arquivados há anos; indica que o réu esteve preso no processo.
+        "algum_reu_preso_hoje": int(any(x["marca_reu_preso"] for x in reus)) if reus else None,
+        "alguma_re_mulher": int(any(x["feminino_pelo_rotulo"] for x in reus)) if reus else None,
         "defensoria": int(any(x["defensoria"] for x in reus)
                           or any(R.RE_DEFENSORIA.search(R.normalizar(x["tipo"] + " " + x["nome"])) for x in defesa_solta)),
         "classe_inicial": next((h["classe"] for h in hist if h["tipo"] and "Inicial" in h["tipo"]), None),
@@ -246,6 +253,13 @@ def ler_decisoes(con):
             d["resultado"] = "sem_texto"
 
         d.update(R.qualificacao(txt))
+        nomes, estourou = R.nomes_reu_texto_info(txt)
+        d["nome_timeout"] = int(estourou)
+        if estourou or d["filiacao_timeout"]:
+            log.warning(f"  {d['hash']}: busca de nome/filiação passou de {R.TEMPO_MAX_REGEX} s; marcada e seguindo.")
+        d["nomes_texto"] = "; ".join(n for _, n in nomes)[:500] or None
+        d["nomes_texto_fonte"] = nomes[0][0] if nomes else None
+        d["n_nomes_texto"] = len(nomes)
         d["tamanho_texto"] = len(txt)
         d["texto"] = txt
         linhas.append(d)

@@ -27,5 +27,11 @@ echo === ETAPA 3: leitura ===
 echo === ETAPA 4: exportacao para o Stata ===
 "%PY%" -X utf8 etapa4_exportar.py
 
+echo === ETAPA 4b: resultado por reu em cada sentenca (piloto) ===
+"%PY%" -X utf8 etapa4b_reu_sentenca.py
+
+echo === ETAPA 5: base reu x processo (1 linha por reu em cada processo) ===
+"%PY%" -X utf8 etapa5_reu_processo.py
+
 "%PY%" -X utf8 status.py
 pause

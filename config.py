@@ -34,9 +34,10 @@ CLASSES_CJPG = {
 
 # Recorte geográfico: arquivo com os códigos de vara (um por linha,
 # código antes do TAB) usados como filtro no CJPG. None = estado inteiro.
-# Fase 1: Foro Central Criminal Barra Funda (capital), ~30 varas
-# criminais com distribuição por sorteio.
-ARQUIVO_VARAS = Path(__file__).with_name("varas_barra_funda.txt")
+# Padrão: estado inteiro (decisão de 18/11/2026). Para restringir ao
+# Foro Central Criminal Barra Funda (capital), use:
+#   ARQUIVO_VARAS = Path(__file__).with_name("varas_barra_funda.txt")
+ARQUIVO_VARAS = None
 
 # Uma janela (dia × classe) conta como concluída quando as decisões
 # distintas chegam a esta fração do total anunciado. No piloto, a

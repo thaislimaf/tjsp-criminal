@@ -13,6 +13,15 @@
 import re
 import unicodedata
 
+import regex  # como o re, mas aceita limite de tempo por busca (ver seção 6)
+
+# Tempo máximo (segundos) de cada busca de nome ou filiação numa sentença.
+# Se estourar, a sentença é marcada (nome_timeout / filiacao_timeout), a
+# filiação fica em branco e os nomes ficam só com o que foi achado até ali,
+# em vez de a leitura inteira parar. Em 27/11/2026 a busca mais lenta das
+# 155 mil sentenças de 2012-2014 levou menos de 1 s com as regras atuais.
+TEMPO_MAX_REGEX = 5
+
 
 def normalizar(texto):
     t = unicodedata.normalize("NFKD", str(texto or ""))
@@ -202,16 +211,129 @@ def classificar_sentenca(texto):
 
 # ----- 5. DADOS DE QUALIFICAÇÃO (para o pareamento) --------------
 RE_CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b")
-RE_RG = re.compile(r"\bR\.?G\.?\s*(?:N[º°O.]?\s*)?:?\s*([\dXx][\d.\-Xx]{5,14})")
+# RG: aceita "RG", "R.G.", "R. G.", "RG/SP" seguidos de "nº", "n°", "n.", "no",
+# "número" em qualquer caixa. Até 24/11/2026 a regra só aceitava "N°" maiúsculo
+# e perdia "RG nº 12.345.678" (5.162 sentenças com RG -> 13.828 com a correção).
+RE_RG = re.compile(r"\bR\.?\s?G\.?(?:\s*/\s*SP)?\s*(?:n(?:[º°o]|\.|ú?mero)?\.?\s*)?[:\-]?\s*"
+                   r"(\d[\d.\-Xx]{4,14}[\dXx])\b", re.I)
 RE_NASC = re.compile(r"NASCID[OA]\s+(?:EM|AOS?)\s+(\d{1,2}[/.]\d{1,2}[/.]\d{2,4})", re.I)
-RE_FILIACAO = re.compile(r"FILH[OA]\s+DE\s+([A-ZÀ-Úa-zà-ú' ]{5,90}?(?:\s+E\s+(?:DE\s+)?[A-ZÀ-Úa-zà-ú' ]{5,90}?)?)(?=[,;.\n]|\s+NASCID|\s+PORTADOR|\s+RESIDENTE|\s+NATURAL)", re.I)
+# Filiação: também "filho(a) de" e nomes que terminam em ")" ou antes de "RG", "e o faço".
+_NOME_F = r"[A-ZÀ-Úa-zà-ú' ]{5,90}?"
+RE_FILIACAO = regex.compile(r"FILH[OA](?:\s*\(A\))?\s+DE\s+(" + _NOME_F + r"(?:\s+E\s+(?:DE\s+)?" + _NOME_F + r")?)"
+                            r"(?=[,;.)\n]|\s+NASCID|\s+PORTADOR|\s+RESIDENTE|\s+NATURAL|\s+R\.?\s?G\b|\s+E\s+O\s+FA[ÇC]O|\s+-)",
+                            regex.I)
+
+
+def _buscar(rx, t):
+    """finditer com limite de tempo: devolve (lista de matches, estourou?)."""
+    achados = []
+    try:
+        for m in rx.finditer(t, timeout=TEMPO_MAX_REGEX):
+            achados.append(m)
+        return achados, False
+    except TimeoutError:
+        return achados, True
 
 
 def qualificacao(texto):
     t = str(texto or "")
+    filiacao, estourou = _buscar(RE_FILIACAO, t)
     return {
         "cpf_texto": "; ".join(dict.fromkeys(RE_CPF.findall(t)))[:200] or None,
         "rg_texto": "; ".join(dict.fromkeys(RE_RG.findall(t)))[:200] or None,
         "nascimento_texto": "; ".join(dict.fromkeys(RE_NASC.findall(t)))[:200] or None,
-        "filiacao_texto": "; ".join(dict.fromkeys(m.strip() for m in RE_FILIACAO.findall(t)))[:400] or None,
+        "filiacao_texto": None if estourou else
+        ("; ".join(dict.fromkeys(m.group(1).strip() for m in filiacao))[:400] or None),
+        "filiacao_timeout": int(estourou),
     }
+
+
+# ----- 6. NOME DO RÉU NO TEXTO DA SENTENÇA -------------------------
+# Em ~60% dos processos de 2012 a página pública do CPOPG oculta o réu
+# (processo extinto ou suspenso). O nome continua no texto da sentença:
+# no cabeçalho ("Réu:", "Indiciado:", "Sentenciado:"...) ou no 1º
+# parágrafo ("NOME, qualificado nos autos, foi denunciado").
+# Teste em jan-set/2012: nome em 94% das sentenças com texto; onde o
+# CPOPG mostra o réu, 91,5% batem (diferenças são quase todas de grafia).
+#
+# Travamento corrigido em 27/11/2026. A etapa 3 ficou 2 dias parada
+# numa sentença com uma lista de ~15 réus em maiúsculas separados por
+# vírgula. Como "DA", "DE"... podiam ser lidos como partícula ou como
+# palavra, e o espaço entre palavras era opcional, a busca testava um
+# número exponencial de formas de dividir a lista ("catastrophic
+# backtracking"). Correções:
+#   (1) cada nome é um grupo atômico (?>...): lido o nome, a busca não
+#       volta para tentar dividi-lo de outro jeito;
+#   (2) espaço obrigatório entre as palavras do nome em maiúsculas;
+#   (3) "RG" nunca é palavra do nome (nem colado por hífen,
+#       "SANTOS-RG"): sem isso o grupo atômico engoliria o RG que
+#       marca a qualificação, e antes ele aparecia grudado no nome
+#       ("NOME RG");
+#   (4) rede de segurança: toda busca de nome tem limite de tempo
+#       (TEMPO_MAX_REGEX); se estourar, a sentença é marcada
+#       (nome_timeout = 1) e a leitura segue.
+_PART = r"(?:DA|DE|DO|DAS|DOS|E|D')"
+_PAL = r"(?!RG\b)[A-ZÀ-Ý](?:[A-Za-zÀ-ÿ']|-(?!RG\b))+"
+_PAL_M = r"(?!RG\b)(?:[A-ZÀ-Ý']|-(?!RG\b)){2,}"
+_NOME = rf"(?>{_PAL}(?:\s+(?:{_PART}\s+)?{_PAL}){{1,8}})"
+_NOME_M = rf"(?>{_PAL_M}(?:\s+(?:(?:DA|DE|DO|DAS|DOS|E)\s+)?{_PAL_M}){{1,8}})"
+# \b no início: sem ele, "JORGE" virava "JO" + "RG" (o documento)
+_QUALIF = (r"\b\s*,?\s*(?:j[áa]\s+)?(?:qualificad|devidamente qualificad|vulgo|nascid|RG|portador|brasileir|"
+           r"foi denunciad|foram denunciad|denunciad|acusad)")
+RE_NOME_CABECALHO = regex.compile(
+    r"^\s*(?:R[ée]u\w*(?: ?\w+ \(Passivo\))?|R[ée]s?|Declarante \(Passivo\)|Indiciad[oa]s?|Denunciad[oa]s?|"
+    r"Averiguad[oa]s?|Acusad[oa]s?|Sentenciad[oa]s?|Querelad[oa]s?|Autora? do Fato)\s*:\s*\t?(.+)$", regex.M | regex.I)
+RE_NOME_QUALIF = regex.compile(rf"(?:^|\n)\s*(?:\d+\.?-?\s*)?({_NOME}(?:\s*,\s*{_NOME})*(?:\s+e\s+{_NOME})?){_QUALIF}")
+RE_NOME_QUALIF_M = regex.compile(rf"({_NOME_M}(?:\s*,\s*{_NOME_M})*(?:\s+e\s+{_NOME_M})?){_QUALIF}")
+RE_NOME_VERBO = regex.compile(rf"(?:denunciou|ofereceu den[úu]ncia em face de|absolver|condenar|condeno|absolvo|"
+                              rf"sentenciad[oa])\s+(?:o réu |a ré |o acusado |a acusada )?({_NOME})")
+RE_NOME_PUNIB = regex.compile(rf"(?:PUNIBILIDADE|punibilidade|PENA|pena)\s+(?:de|do|da|em favor de|em rela[çc][ãa]o a)\s+({_NOME})")
+_NAO_NOME = ("OUTRO DOC", "MATR", "ANTERIORMENTE", "RELATORIO", "DECIDO", "MINISTERIO PUBLICO", "JUSTICA PUBLICA",
+             "CODIGO PENAL", "SAO PAULO", "VISTOS", "SENTENCA", "DEFENSORIA PUBLICA", "NENHUMA INFORMACAO")
+
+
+def _limpar_nome(n):
+    n = re.sub(r"\s+e\s+outros?.*$", "", n, flags=re.I)
+    n = re.split(r"\s*[-–(]\s*(?:RG|CPF|vulgo|OUTROS?|DOC)|\s*,|\s+-\s+", n, flags=re.I)[0]
+    n = normalizar(n).rstrip(" -'")  # "SANTOS-" (hífen antes do RG) -> "SANTOS"
+    # verbo de decisão colado ao nome em texto todo em maiúsculas:
+    # "CONDENO A B..., qualificado" (amostra 200: C008, C023, C050, C092)
+    n = re.sub(r"^(?:(?:CONDENO|CONDENANDO|CONDENAR|ABSOLVO|ABSOLVENDO|ABSOLVER|PRONUNCIO|DECLARO|JULGO|"
+               r"PROCEDENTE|IMPROCEDENTE|PARA|O|A|OS|AS|REUS?|ACUSAD[OA]S?|DENUNCIAD[OA]S?)\s+)+", "", n)
+    if re.match(r"(DRA?|DOUTORA?|MM|PROMOTORA?|JUIZA?|DELEGADA?)\.? ", n):
+        return None  # autoridade ou advogado, não réu
+    if len(n.split()) < 2 or len(n) > 70 or any(x in n for x in _NAO_NOME):
+        return None
+    return n
+
+
+def nomes_reu_texto_info(texto):
+    """(lista de (fonte, nome normalizado) na ordem em que aparecem, estourou o tempo?)."""
+    # NFC: o texto às vezes vem com acento separado da letra (E + ´),
+    # o que cortava nomes ao meio ("ANTONIO SE" em vez de "ANTONIO SÉRGIO")
+    t = unicodedata.normalize("NFC", str(texto or ""))[:4000]
+    achados, estourou = [], False
+    ms, e = _buscar(RE_NOME_CABECALHO, t)
+    estourou |= e
+    for m in ms:
+        achados += [("cabecalho", p) for p in re.split(r",\s*|\s+[eE]\s+(?=[A-Z])", m.group(1))]
+    for rx, fonte in [(RE_NOME_QUALIF, "qualificado"), (RE_NOME_QUALIF_M, "qualificado"),
+                      (RE_NOME_VERBO, "verbo"), (RE_NOME_PUNIB, "punibilidade")]:
+        # "verbo" e "punibilidade" ficam aqui só para diagnóstico: a
+        # etapa 4 não os exporta (no teste, 63-81% eram outra pessoa)
+        ms, e = _buscar(rx, t)
+        estourou |= e
+        for m in ms:
+            achados += [(fonte, p) for p in re.split(r"\s*,\s*|\s+[eE]\s+", m.group(1))]
+    vistos, saida = set(), []
+    for fonte, bruto in achados:
+        n = _limpar_nome(bruto)
+        if n and n not in vistos:
+            vistos.add(n)
+            saida.append((fonte, n))
+    return saida, estourou
+
+
+def nomes_reu_texto(texto):
+    """Lista de (fonte, nome normalizado) do(s) réu(s), na ordem em que aparecem."""
+    return nomes_reu_texto_info(texto)[0]

@@ -34,7 +34,7 @@ from bs4 import BeautifulSoup
 from juscraper.courts.tjsp.cjpg_parse import _extrair_dados_processo, cjpg_n_results
 
 import config
-from base import Esaj, RoboParado, agora, comprimir, conectar, log
+from base import Esaj, PaginaComErro, RoboParado, agora, comprimir, conectar, log
 
 POR_PAGINA = 10  # o CJPG mostra 10 decisões por página
 MAX_PASSADAS = config.MAX_PASSADAS
@@ -82,12 +82,12 @@ def impressao_digital(r):
     return hashlib.sha1(base.encode("utf-8")).hexdigest()
 
 
-def consultar(esaj, dia, classe):
+def consultar(esaj, dia, classe, ordem="DESC"):
     d = dia.strftime("%d/%m/%Y")
     params = {
         "conversationId": "", "dadosConsulta.pesquisaLivre": "", "tipoNumero": "UNIFICADO",
         "classeTreeSelection.values": classe, "dadosConsulta.dtInicio": d, "dadosConsulta.dtFim": d,
-        "dadosConsulta.ordenacao": "DESC", "varasTreeSelection.values": VARAS,
+        "dadosConsulta.ordenacao": ordem, "varasTreeSelection.values": VARAS,
     }
     return esaj.get("cjpg/pesquisar.do", params)
 
@@ -122,16 +122,29 @@ def baixar_janela(esaj, dia, classe):
     # somando as decisões distintas, até chegar ao total anunciado
     # ou até uma passada inteira não trazer nada novo.
     unicos = {impressao_digital(r): r for r in ler_pagina(html)}
+    n_paginas = math.ceil(n / POR_PAGINA)
+    paginas_com_erro = set()
     for passada in range(1, MAX_PASSADAS + 1):
         antes = len(unicos)
         if passada > 1:
             html = consultar(esaj, dia, classe)
             unicos.update({impressao_digital(r): r for r in ler_pagina(html)})
         passada_inteira = True  # todas as páginas vieram completas?
-        for p in range(2, math.ceil(n / POR_PAGINA) + 1):
+        for p in range(2, n_paginas + 1):
             esperado = min(POR_PAGINA, n - (p - 1) * POR_PAGINA)
+            if p in paginas_com_erro:
+                passada_inteira = False
+                continue
             for tentativa in range(3):
-                novas = ler_pagina(esaj.get("cjpg/trocarDePagina.do", {"pagina": p, "conversationId": ""}))
+                try:
+                    novas = ler_pagina(esaj.get("cjpg/trocarDePagina.do", {"pagina": p, "conversationId": ""},
+                                                max_tentativas=3))
+                except PaginaComErro:
+                    # erro 500 fixo nesta página: pula e tenta pela ordem inversa no fim
+                    paginas_com_erro.add(p)
+                    novas = []
+                    consultar(esaj, dia, classe)  # o erro derruba a busca da sessão
+                    break
                 if len(novas) == esperado:
                     break
                 log.warning(f"  {dia} {classe}: página {p} veio com {len(novas)} de {esperado}; repetindo")
@@ -144,7 +157,23 @@ def baixar_janela(esaj, dia, classe):
                     time.sleep(5)
             else:
                 passada_inteira = False
+            if p in paginas_com_erro:
+                passada_inteira = False
             unicos.update({impressao_digital(r): r for r in novas})
+        if paginas_com_erro and len(unicos) < n:
+            # mesma janela em ordem crescente: as decisões da página com
+            # erro passam a aparecer nas primeiras páginas
+            unicos.update({impressao_digital(r): r for r in ler_pagina(consultar(esaj, dia, classe, ordem="ASC"))})
+            inversas = {n_paginas - p + 1 for p in paginas_com_erro} | {n_paginas - p + 2 for p in paginas_com_erro}
+            for q in sorted(q for q in inversas if 1 < q <= n_paginas):
+                try:
+                    h = esaj.get("cjpg/trocarDePagina.do", {"pagina": q, "conversationId": ""}, max_tentativas=3)
+                    unicos.update({impressao_digital(r): r for r in ler_pagina(h)})
+                except PaginaComErro:
+                    consultar(esaj, dia, classe, ordem="ASC")
+            log.info(f"  {dia} {classe}: páginas com erro 500 {sorted(paginas_com_erro)}; "
+                     f"{len(unicos)} de {n} após buscar em ordem crescente")
+            consultar(esaj, dia, classe)
         if len(unicos) >= n:
             return list(unicos.items()), n, "ok"
         if passada == MAX_PASSADAS and len(unicos) >= config.FRACAO_MINIMA * n:

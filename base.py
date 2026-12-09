@@ -19,6 +19,14 @@ import config
 
 config.PASTA_TRABALHO.mkdir(parents=True, exist_ok=True)
 
+# Enquanto o robô roda, o Windows não entra em suspensão (vale só
+# enquanto este processo estiver aberto; não muda a configuração).
+try:
+    import ctypes
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # CONTINUOUS | SYSTEM_REQUIRED
+except Exception:
+    pass
+
 # ----- REGISTRO (LOG) -----------------------------------------
 log = logging.getLogger("robo")
 if not log.handlers:
@@ -89,6 +97,10 @@ class RoboParado(Exception):
     """Levantada quando o robô deve parar (falhas seguidas, bloqueio)."""
 
 
+class PaginaComErro(Exception):
+    """Uma página específica falhou várias vezes (erro do próprio TJSP)."""
+
+
 class Esaj:
     """Sessão HTTP educada: uma requisição por vez, com pausa e recuo."""
 
@@ -116,8 +128,14 @@ class Esaj:
         if falta > 0:
             time.sleep(falta)
 
-    def get(self, caminho, params):
-        """GET com pausa e recuo. Devolve o texto da resposta."""
+    def get(self, caminho, params, max_tentativas=None):
+        """GET com pausa e recuo. Devolve o texto da resposta.
+
+        Com max_tentativas, desiste da página depois de tantas falhas
+        (PaginaComErro) em vez de parar o robô: serve para páginas que o
+        TJSP devolve sempre com erro 500 (ex.: CJPG 28/09/2012).
+        """
+        tentativas = 0
         while True:
             self._esperar_vez()
             self._ultima = time.time()
@@ -131,6 +149,10 @@ class Esaj:
             except requests.RequestException as e:
                 motivo = f"{type(e).__name__}: {e}"
             self.falhas_seguidas += 1
+            tentativas += 1
+            if max_tentativas and tentativas >= max_tentativas and self.falhas_seguidas < config.MAX_FALHAS_SEGUIDAS:
+                log.warning(f"Página com erro persistente ({motivo}) em {caminho} {params}; seguindo sem ela.")
+                raise PaginaComErro(motivo)
             if self.falhas_seguidas >= config.MAX_FALHAS_SEGUIDAS:
                 raise RoboParado(f"{self.falhas_seguidas} falhas seguidas (última: {motivo}).")
             espera = config.ESPERA_APOS_FALHA * 2 ** (self.falhas_seguidas - 1)

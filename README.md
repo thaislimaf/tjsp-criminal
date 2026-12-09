@@ -12,6 +12,8 @@ Versão: ver `VERSION` e `CHANGELOG.md`.
 | 2 | `etapa2_cpopg.py` | CPOPG (Consulta Processual de 1º Grau) | Para cada processo da etapa 1, guarda a página do processo: **tipo de distribuição (Livre, Prevenção...)**, juiz atual, partes com a marca **"Réu Preso"**, delegacia, audiências, histórico de classes e incidentes. Com `--com-movs` ou `--lista`, baixa também **todas as movimentações**. |
 | 3 | `etapa3_ler.py` | banco local | Monta as tabelas de processos, partes, movimentações, **eventos com data** (flagrante, preventiva, alvará de soltura, mandado de prisão, denúncia, sentença, execução...) e decisões classificadas. |
 | 4 | `etapa4_exportar.py` | tabelas da etapa 3 | Gera arquivos `.dta` para o Stata. A base de partida é `reus.dta`. |
+| 4b | `etapa4b_reu_sentenca.py` | exportação da etapa 4 | **Piloto:** resultado por réu em cada sentença (`reu_sentenca.dta`): condenação, absolvição, extinção, pena, regime, substituição, preso na sentença e juiz. Conferido em 15 sentenças; falta conferência numa amostra aleatória. |
+| 5 | `etapa5_reu_processo.py` | etapas 4 e 4b | **Piloto:** base **réu × processo** (`reu_processo.dta`), uma linha por réu em cada processo. Junta os réus da sentença e os da página (o mesmo réu vira uma linha só), com desfecho, pena e juiz da primeira sentença com resultado, resultado da última, vara, comarca, distribuição, `ano_distribuicao`, `ano_sentenca` e, em sentença de réu único, RG, filiação e nascimento lidos no texto. |
 
 - `status.py` mostra quanto já foi coletado e estima o tempo que falta.
 - `config.py` reúne tudo o que se ajusta: período, classes, varas, pausas, pastas.
@@ -37,6 +39,8 @@ python -X utf8 etapa1_cjpg.py --inicio 2012-01-01 --fim 2012-12-31
 python -X utf8 etapa2_cpopg.py --aleatorio
 python -X utf8 etapa3_ler.py
 python -X utf8 etapa4_exportar.py
+python -X utf8 etapa4b_reu_sentenca.py
+python -X utf8 etapa5_reu_processo.py
 python -X utf8 status.py
 ```
 
@@ -74,6 +78,11 @@ A coleta usa um único instrumento: este robô. Dois pacotes de referência serv
 | `tjsp`, R (J. de Jesus Filho) | GitHub `4053743` (2.6.1.9005) | **CJPG:** coincidiu, 69 de 69, mas quebra com filtro de muitas varas. **CPOPG:** cai na tela de login por causa de `&gateway=true`; com um contorno, coincidiu com o robô (119, 123 e 139 movimentações). **Classificação:** `tjsp_classificar_sentenca` concorda com o robô em 52 de 68 sentenças; nas divergências lidas, marcou extinções da punibilidade como "procedente". |
 
 A validação manual de uma amostra aleatória de sentenças completa a conferência.
+
+**Teste com login no e-SAJ** (`validacao/teste_login_esaj.R`, 18/11/2026). O teste usou CPF, senha e código por e-mail de uma usuária comum, que não é parte nem advogada no processo.
+- A página do processo pelo número (`tjsp_baixar_cpopg`) passa a funcionar e coincide com o robô: mesmos dados e partes, 119 movimentações.
+- A **pasta digital continua fechada**. O botão "Pasta digital" aponta para `#liberarAutoPorSenha`, com ou sem login, e `abrirPastaDigital.do` responde "Não foi possível validar o seu acesso a esse recurso".
+- A pasta exige a senha do processo, entregue só às partes e aos advogados. Por isso a denúncia (`tjsp_baixar_inicial`) e os demais documentos dos autos não estão disponíveis para a pesquisa. O texto da sentença (CJPG) e as movimentações são públicos.
 
 ## Limitações
 
