@@ -8,13 +8,14 @@ Versão: ver `VERSION` e `CHANGELOG.md`.
 
 | Etapa | Arquivo | Fonte | O que guarda |
 |---|---|---|---|
-| 1 | `etapa1_cjpg.py` | CJPG (Consulta de Julgados de 1º Grau) | Cada sentença das classes de ação penal (ordinária, sumária, sumaríssima, júri), dia a dia, com o filtro de varas do `config.py`. Guarda número do processo, código interno, **magistrado que assinou**, vara, foro e texto integral. |
+| 1 | `etapa1_cjpg.py` | CJPG (Consulta de Julgados de 1º Grau) | Cada sentença das classes de ação penal listadas em `config.CLASSES_CJPG` (as quatro do Procedimento Comum e, desde a 0.3.0, as nove ações penais do Processo Especial, entre elas a Lei Antitóxicos), dia a dia, com o filtro de varas do `config.py`. Guarda número do processo, código interno, **magistrado que assinou**, vara, foro e texto integral. |
 | 2 | `etapa2_cpopg.py` | CPOPG (Consulta Processual de 1º Grau) | Para cada processo da etapa 1, guarda a página do processo: **tipo de distribuição (Livre, Prevenção...)**, juiz atual, partes com a marca **"Réu Preso"**, delegacia, audiências, histórico de classes e incidentes. Com `--com-movs` ou `--lista`, baixa também **todas as movimentações**. |
 | 3 | `etapa3_ler.py` | banco local | Monta as tabelas de processos, partes, movimentações, **eventos com data** (flagrante, preventiva, alvará de soltura, mandado de prisão, denúncia, sentença, execução...) e decisões classificadas. |
 | 4 | `etapa4_exportar.py` | tabelas da etapa 3 | Gera arquivos `.dta` para o Stata. A base de partida é `reus.dta`. |
 | 4b | `etapa4b_reu_sentenca.py` | exportação da etapa 4 | **Piloto:** resultado por réu em cada sentença (`reu_sentenca.dta`): condenação, absolvição, extinção, pena, regime, substituição, preso na sentença e juiz. Conferido em 15 sentenças; falta conferência numa amostra aleatória. |
 | 5 | `etapa5_reu_processo.py` | etapas 4 e 4b | **Piloto:** base **réu × processo** (`reu_processo.dta`), uma linha por réu em cada processo. Junta os réus da sentença e os da página (o mesmo réu vira uma linha só), com desfecho, pena e juiz da primeira sentença com resultado, resultado da última, vara, comarca, distribuição, `ano_distribuicao`, `ano_sentenca` e, em sentença de réu único, RG, filiação e nascimento lidos no texto. |
 
+- `mapear_classes_cjpg.py` não baixa sentenças: conta, para cada classe do ramo PROCESSO CRIMINAL (e para as classes antigas do SAJ) e cada ano, o total que o CJPG anuncia. Grava `arvore_classes_cjpg.csv` e `mapa_classes_cjpg.csv`, que documentam quanto fica dentro e fora da coleta. Não rode junto com as etapas 1 e 2.
 - `status.py` mostra quanto já foi coletado e estima o tempo que falta.
 - `config.py` reúne tudo o que se ajusta: período, classes, varas, pausas, pastas.
 - `regras.py` reúne as regras (expressões regulares) que transformam texto em eventos e resultados.
@@ -32,7 +33,15 @@ O ambiente e o banco de trabalho devem ficar **fora** de pastas sincronizadas (G
 
 ## Como rodar
 
-Use `rodar_robo.bat`, ajustando o período e as pastas, ou rode a partir desta pasta:
+Um único comando: **`robo.bat`** (clique duas vezes). Ele chama `robo.py`, que faz, em ordem:
+
+1. o mapa das classes do CJPG (`mapear_classes_cjpg.py`), só com as contagens que faltam;
+2. a coleta (etapas 1 e 2) de `ANO_INICIO` a `ANO_FIM` (`config.py`), ano a ano. O que já foi baixado é pulado, e, se o TJSP derrubar a coleta, ele espera 15 min e repete (até 3 voltas);
+3. a leitura e a exportação (etapas 3, 4, 4b e 5), que relêem a base inteira e demoram horas. Rodam no máximo uma vez a cada 24 h durante a coleta e sempre no fim, se houve coleta nova.
+
+Outros modos: `robo.bat ler` (só relê e exporta, sem acessar o TJSP) e `robo.bat status`. Anos e classes se mudam no `config.py`. Desde a 0.3.0, `robo.bat` substitui `coletar_ano.bat`, `rodar_anos.bat`, `rodar_robo.bat` e `ler_e_exportar.bat`.
+
+As etapas também podem ser rodadas uma a uma, a partir desta pasta:
 
 ```
 python -X utf8 etapa1_cjpg.py --inicio 2012-01-01 --fim 2012-12-31

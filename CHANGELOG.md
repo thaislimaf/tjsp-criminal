@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 0.3.0 — 11/12/2026
+
+- **Classes coletadas.** `config.CLASSES_CJPG` passa de 4 para 13 classes. Entram as ações penais do ramo "Processo Especial": Lei Antitóxicos, Abuso de Autoridade, Crimes Ambientais, Propriedade Industrial, Propriedade Intelectual, Imprensa, Responsabilidade dos Funcionários Públicos, Calúnia/Injúria/Difamação (juiz singular) e Propriedade Imaterial. Motivo: pela tabela de classes e assuntos do TJSP (competência criminal, 2012 e 2022), o tráfico de drogas só pode ser cadastrado, entre as ações penais, na classe Lei Antitóxicos; na coleta de 2012–2015 com as quatro classes antigas, só 7,1% das sentenças tinham assunto de drogas. IDs conferidos na árvore de classes do CJPG em 11/12/2026, com o código CNJ de cada um no comentário.
+- A etapa 1 já pula as janelas concluídas, então rodá-la de novo para 2012–2015 baixa só as classes novas.
+- **Um único comando, `robo.bat`** (chama `robo.py`), no lugar de `coletar_ano.bat`, `rodar_anos.bat`, `rodar_robo.bat` e `ler_e_exportar.bat`. Faz o mapa das classes, a coleta de `config.ANO_INICIO` a `config.ANO_FIM` (pulando o que já foi baixado) e a leitura/exportação no máximo uma vez a cada 24 h e sempre no fim. A última leitura fica marcada em `ultima_leitura.txt`, na pasta de trabalho, com o tamanho da base que ela cobriu. Modos `ler` e `status`.
+- Novo `mapear_classes_cjpg.py`: conta, sem baixar, o total anunciado pelo CJPG por classe e ano em todo o ramo PROCESSO CRIMINAL e nas classes antigas do SAJ (`config.CLASSES_SO_CONTAR`). Nova tabela `cjpg_contagem` no banco.
+
 ## 0.2.0 — 09/12/2026
 
 - Base réu × processo (etapa 5), conferida em 50 processos sorteados (74 réus): réus achados 74/74, desfecho 68/68, juiz que assinou 49/50 (o caso restante não tem o nome do juiz na sentença).

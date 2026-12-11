@@ -22,14 +22,47 @@ LOG = PASTA_TRABALHO / "robo.log"
 PASTA_EXPORTACAO = Path(os.environ.get("TJSP_ROBO_EXPORTACAO", PASTA_TRABALHO / "exportacao"))
 
 # ----- O QUE BUSCAR NO CJPG -----------------------------------
-# IDs internos das classes no e-SAJ (árvore "PROCESSO CRIMINAL >
-# Procedimento Comum"), conferidos com tjsp.listar_classes(grau="1")
-# em 18/11/2026. São IDs do e-SAJ, NÃO os códigos CNJ da TPU.
+# IDs internos das classes no e-SAJ (árvore de classes do CJPG,
+# cjpg/classeTreeSelect.do, conferida em 11/12/2026). São IDs do
+# e-SAJ, NÃO os códigos CNJ da TPU (o código CNJ vai no comentário).
+#
+# Critério (11/12/2026): entram as classes em que o réu é julgado,
+# isto é, as ações penais. Até a versão 0.2.0 só entravam as quatro
+# do ramo "Procedimento Comum". A tabela de classes e assuntos do
+# TJSP (competência criminal, versões de 2012 e 2022) mostra que o
+# tráfico de drogas (assunto 3608) só pode ser cadastrado, entre as
+# ações penais, em "Procedimento Especial da Lei Antitóxicos". Por
+# isso entram as ações penais do ramo "Processo Especial".
+# Ficam fora: inquérito, flagrante e termo circunstanciado (o
+# processo muda para a classe da ação penal quando há denúncia),
+# medidas cautelares, incidentes, recursos, habeas corpus, execução
+# penal e Infância e Juventude. O total de cada classe que fica fora
+# da coleta é registrado por mapear_classes_cjpg.py.
 CLASSES_CJPG = {
-    "8657": "Ação Penal - Procedimento Ordinário",
-    "8803": "Ação Penal - Procedimento Sumário",
-    "8804": "Ação Penal - Procedimento Sumaríssimo",
-    "8656": "Ação Penal de Competência do Júri",
+    # PROCESSO CRIMINAL > Procedimento Comum (desde a versão 0.1.0)
+    "8657": "Ação Penal - Procedimento Ordinário",                    # CNJ 283
+    "8803": "Ação Penal - Procedimento Sumário",                      # CNJ 10943
+    "8804": "Ação Penal - Procedimento Sumaríssimo",                  # CNJ 10944
+    "8656": "Ação Penal de Competência do Júri",                      # CNJ 282
+    # PROCESSO CRIMINAL > Processo Especial > Leis Esparsas (desde 0.3.0)
+    "8669": "Procedimento Especial da Lei Antitóxicos",               # CNJ 300
+    "8670": "Procedimento Especial dos Crimes de Abuso de Autoridade",  # CNJ 302
+    "8665": "Crimes Ambientais",                                      # CNJ 293
+    "8666": "Crimes Contra a Propriedade Industrial",                 # CNJ 294
+    "8667": "Crimes Contra a Propriedade Intelectual",                # CNJ 295
+    "8668": "Crimes de Imprensa",                                     # CNJ 297
+    # PROCESSO CRIMINAL > Processo Especial > Código de Processo Penal (desde 0.3.0)
+    "8660": "Crimes de Responsabilidade dos Funcionários Públicos",   # CNJ 287
+    "8661": "Crimes de Calúnia, Injúria e Difamação de Competência do Juiz Singular",  # CNJ 288
+    "8662": "Crimes Contra a Propriedade Imaterial",                  # CNJ 289
+}
+
+# Além de todas as folhas do ramo PROCESSO CRIMINAL, o
+# mapear_classes_cjpg.py CONTA (sem baixar) o nó "CLASSES ANTIGAS DO
+# SAJ": classes por tipo de crime usadas antes da TPU. Um processo
+# que não foi reclassificado pode ter a sentença registrada nelas.
+CLASSES_SO_CONTAR = {
+    "768": "CLASSES ANTIGAS DO SAJ",
 }
 
 # Recorte geográfico: arquivo com os códigos de vara (um por linha,
@@ -50,6 +83,12 @@ FRACAO_MINIMA = 0.97
 # Pode ser sobrescrito na linha de comando (--inicio / --fim).
 DATA_INICIO_PADRAO = "2012-01-01"
 DATA_FIM_PADRAO = "2024-12-31"
+
+# Anos que o robo.bat percorre, em ordem (ano de disponibilização).
+# Anos já completos passam em segundos; com classes novas no
+# CLASSES_CJPG, ele baixa só o que falta.
+ANO_INICIO = 2012
+ANO_FIM = 2025
 
 # ----- RITMO DAS REQUISIÇÕES ----------------------------------
 # O robô faz UMA requisição por vez (nunca em paralelo) e espera
