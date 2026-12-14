@@ -14,10 +14,14 @@
 # CONFERÊNCIA: o site informa quantas decisões existem na janela.
 # A janela só é marcada como concluída ("ok") quando o número de
 # decisões baixadas é igual ao anunciado. Um resultado ZERO só é
-# aceito depois de uma segunda consulta, porque o e-SAJ às vezes
-# responde "nenhum resultado" quando está sobrecarregado (vimos
-# isso no teste de 18/11/2026). Janelas incompletas ficam com
-# status "incompleta" e são refeitas na próxima rodada.
+# aceito depois de uma segunda consulta. Janelas incompletas ficam
+# com status "incompleta" e são refeitas na próxima rodada.
+#
+# O total anunciado é lido por base.n_resultados. Até 14/12/2026 a
+# leitura (cjpg_n_results, do juscraper) dava zero quando o TEXTO de
+# alguma sentença da página dizia "não foram encontrados" etc.; os
+# "zeros do servidor sobrecarregado" de 18/11/2026 eram, ao menos em
+# parte, isso. As janelas afetadas são refeitas por conferir_zeros.py.
 #
 # Uso:
 #   python etapa1_cjpg.py --inicio 2023-09-01 --fim 2023-09-30
@@ -31,10 +35,10 @@ import time
 from datetime import date, timedelta
 
 from bs4 import BeautifulSoup
-from juscraper.courts.tjsp.cjpg_parse import _extrair_dados_processo, cjpg_n_results
+from juscraper.courts.tjsp.cjpg_parse import _extrair_dados_processo
 
 import config
-from base import Esaj, PaginaComErro, RoboParado, agora, comprimir, conectar, log
+from base import Esaj, PaginaComErro, RoboParado, agora, comprimir, conectar, log, n_resultados
 
 POR_PAGINA = 10  # o CJPG mostra 10 decisões por página
 MAX_PASSADAS = config.MAX_PASSADAS
@@ -99,7 +103,7 @@ def baixar_janela(esaj, dia, classe):
     for tentativa in range(3):
         html = consultar(esaj, dia, classe)
         try:
-            n = cjpg_n_results(html)
+            n = n_resultados(html)
         except ValueError as e:
             log.warning(f"  {dia} {classe}: primeira página ilegível ({str(e)[:80]}); repetindo")
             time.sleep(config.ESPERA_APOS_FALHA)

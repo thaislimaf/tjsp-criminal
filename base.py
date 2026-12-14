@@ -92,6 +92,29 @@ def agora():
     return datetime.now().isoformat(timespec="seconds")
 
 
+def n_resultados(html):
+    """Total de decisões que o CJPG anuncia na primeira página da busca.
+
+    O cjpg_n_results do juscraper decide que a busca veio vazia quando
+    acha "nenhum resultado", "não foram encontrados" ou "sem resultados"
+    em QUALQUER lugar da página, inclusive no texto das sentenças que a
+    página mostra. Uma sentença que diz "os réus não foram encontrados
+    juntos" fazia a busca inteira valer 0 (descoberto em 14/12/2026:
+    Ação Penal Ordinária, 2021, dava 0 no robô e 100.048 no navegador).
+    Aqui o texto das sentenças é apagado antes de ler a contagem; as
+    linhas de resultado continuam lá, para a contagem pelas linhas.
+    """
+    from bs4 import BeautifulSoup
+    from juscraper.courts.tjsp.cjpg_parse import cjpg_n_results
+
+    soup = BeautifulSoup(html, "lxml")
+    div = soup.find("div", {"id": "divDadosResultado"})
+    if div is not None:
+        for tr in div.find_all("tr", class_="fundocinza1"):
+            tr.clear()
+    return cjpg_n_results(str(soup))
+
+
 # ----- ACESSO AO e-SAJ ----------------------------------------
 class RoboParado(Exception):
     """Levantada quando o robô deve parar (falhas seguidas, bloqueio)."""

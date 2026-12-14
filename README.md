@@ -35,9 +35,10 @@ O ambiente e o banco de trabalho devem ficar **fora** de pastas sincronizadas (G
 
 Um único comando: **`robo.bat`** (clique duas vezes). Ele chama `robo.py`, que faz, em ordem:
 
-1. o mapa das classes do CJPG (`mapear_classes_cjpg.py`), só com as contagens que faltam;
-2. a coleta (etapas 1 e 2) de `ANO_INICIO` a `ANO_FIM` (`config.py`), ano a ano. O que já foi baixado é pulado, e, se o TJSP derrubar a coleta, ele espera 15 min e repete (até 3 voltas);
-3. a leitura e a exportação (etapas 3, 4, 4b e 5), que relêem a base inteira e demoram horas. Rodam no máximo uma vez a cada 24 h durante a coleta e sempre no fim, se houve coleta nova.
+1. a conferência das janelas gravadas com zero antes da correção da contagem de 14/12/2026 (`conferir_zeros.py`; depois da primeira vez, leva segundos);
+2. o mapa das classes do CJPG (`mapear_classes_cjpg.py`), só com as contagens que faltam;
+3. a coleta (etapas 1 e 2) de `ANO_INICIO` a `ANO_FIM` (`config.py`), ano a ano. O que já foi baixado é pulado, e, se o TJSP derrubar a coleta, ele espera 15 min e repete (até 3 voltas);
+4. a leitura e a exportação (etapas 3, 4, 4b e 5), que relêem a base inteira e demoram horas. Rodam no máximo uma vez a cada 24 h durante a coleta e sempre no fim, se houve coleta nova.
 
 Outros modos: `robo.bat ler` (só relê e exporta, sem acessar o TJSP) e `robo.bat status`. Anos e classes se mudam no `config.py`. Desde a 0.3.0, `robo.bat` substitui `coletar_ano.bat`, `rodar_anos.bat`, `rodar_robo.bat` e `ler_e_exportar.bat`.
 

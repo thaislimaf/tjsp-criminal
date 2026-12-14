@@ -6,6 +6,10 @@
 # chama este arquivo.
 #
 # O que faz, nesta ordem:
+#   0. CONFERÊNCIA DOS ZEROS (conferir_zeros.py): confere, por mês,
+#      as janelas gravadas com zero antes da correção da contagem de
+#      14/12/2026 e manda refazer as que tinham sentenças. Depois da
+#      primeira vez, leva segundos.
 #   1. MAPA DAS CLASSES (mapear_classes_cjpg.py): conta, sem baixar,
 #      o total anunciado de cada classe criminal em cada ano. Só faz
 #      as contagens que ainda faltam; depois da primeira vez, leva
@@ -129,6 +133,7 @@ def main():
     print(f"ROBÔ TJSP: classes em config.CLASSES_CJPG ({len(config.CLASSES_CJPG)}), "
           f"anos {config.ANO_INICIO} a {config.ANO_FIM}.", flush=True)
 
+    rodar("conferir_zeros.py")
     rodar("mapear_classes_cjpg.py", "--anos", str(config.ANO_INICIO), str(config.ANO_FIM))
 
     marca = ultima_leitura()

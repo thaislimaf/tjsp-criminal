@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 0.3.1 — 14/12/2026
+
+- **Correção da contagem do CJPG.** O `cjpg_n_results` do juscraper decide que a busca veio vazia quando acha "nenhum resultado", "não foram encontrados" ou "sem resultados" em qualquer lugar da página, inclusive no texto das sentenças exibidas. Uma sentença com "os réus não foram encontrados juntos" fazia a janela inteira valer 0 e ser gravada como concluída, sem baixar nada. Exemplos: Ação Penal Ordinária em 26/03/2014 (0 no robô, 216 no site) e no ano de 2021 (0 no robô, 100.048 no site). Nova função `base.n_resultados`, que apaga o texto das sentenças antes de ler o total, usada pela etapa 1 e pelo mapa das classes.
+- Novo `conferir_zeros.py`, rodado pelo `robo.bat` antes do mapa: para cada classe × mês com janela gravada com zero antes da correção, compara o total do mês no CJPG com a soma das janelas e devolve a "incompleta" as janelas com zero dos meses em que falta sentença (a etapa 1 as refaz). Apaga também os totais zero do mapa das classes contados antes da correção, que são contados de novo. Nova tabela `cjpg_zero_mes`.
+
 ## 0.3.0 — 11/12/2026
 
 - **Classes coletadas.** `config.CLASSES_CJPG` passa de 4 para 13 classes. Entram as ações penais do ramo "Processo Especial": Lei Antitóxicos, Abuso de Autoridade, Crimes Ambientais, Propriedade Industrial, Propriedade Intelectual, Imprensa, Responsabilidade dos Funcionários Públicos, Calúnia/Injúria/Difamação (juiz singular) e Propriedade Imaterial. Motivo: pela tabela de classes e assuntos do TJSP (competência criminal, 2012 e 2022), o tráfico de drogas só pode ser cadastrado, entre as ações penais, na classe Lei Antitóxicos; na coleta de 2012–2015 com as quatro classes antigas, só 7,1% das sentenças tinham assunto de drogas. IDs conferidos na árvore de classes do CJPG em 11/12/2026, com o código CNJ de cada um no comentário.

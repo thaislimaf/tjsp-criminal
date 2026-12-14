@@ -20,8 +20,11 @@
 # data que a consulta oferece (o mesmo da etapa 1).
 #
 # CONFERÊNCIA: um total zero só é aceito depois de uma segunda
-# consulta, porque o CJPG às vezes responde "nenhum resultado"
-# quando está sobrecarregado (ver etapa1_cjpg.py).
+# consulta. O total é lido por base.n_resultados: a leitura do
+# juscraper dava zero quando o texto de uma sentença da página dizia
+# "não foram encontrados" (ex.: Ação Penal Ordinária 2021 = 0; o site
+# mostra 100.048). Os zeros contados antes da correção (14/12/2026)
+# são apagados por conferir_zeros.py e contados de novo.
 #
 # Pode ser interrompido: na próxima rodada só faz as consultas que
 # faltam. Use --refazer para consultar tudo de novo.
@@ -45,10 +48,9 @@ import csv
 import time
 
 from bs4 import BeautifulSoup
-from juscraper.courts.tjsp.cjpg_parse import cjpg_n_results
 
 import config
-from base import Esaj, RoboParado, agora, conectar, log
+from base import Esaj, RoboParado, agora, conectar, log, n_resultados
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS cjpg_contagem (
@@ -93,7 +95,7 @@ def contar(esaj, classe, ano):
     for tentativa in range(3):
         html = esaj.get("cjpg/pesquisar.do", params)
         try:
-            n = cjpg_n_results(html)
+            n = n_resultados(html)
         except ValueError as e:
             log.warning(f"  {classe} {ano}: página ilegível ({str(e)[:80]}); repetindo")
             time.sleep(config.ESPERA_APOS_FALHA)
