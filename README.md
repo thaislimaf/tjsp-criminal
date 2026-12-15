@@ -78,6 +78,17 @@ As etapas 1 e 2 podem ser interrompidas a qualquer momento e recomeçam de onde 
    - o campo `parametros` da pasta digital vai em `pastadigital/getPDF.do?`.
 6. **Réu oculto.** Em processos extintos, a página omite o réu e mostra só os advogados (`reu_oculto = 1`). O nome continua no texto da sentença.
 
+## Créditos
+
+O robô usa duas funções do pacote [juscraper](https://github.com/jtrecenti/juscraper) (Julio Trecenti, licença MIT), na versão 0.5.0, fixada em `requirements.txt`, para ler as páginas de resultado do CJPG:
+
+- `_extrair_dados_processo` (em `etapa1_cjpg.py`): lê cada bloco da lista de resultados do CJPG e devolve os dados da sentença (número do processo, classe, assunto, magistrado, comarca, foro, vara, data de disponibilização e texto).
+- `cjpg_n_results` (em `base.py`): lê o total de sentenças que o CJPG anuncia para a busca. O robô apaga o texto das sentenças antes de chamar a função, porque ela confundia expressões como "não foram encontrados" no texto de uma sentença com uma busca vazia (ver CHANGELOG, versão 0.3.1).
+
+O restante da coleta (janelas por dia e classe, conferência de completude, retomada, páginas do processo e movimentações) e toda a leitura das sentenças (réus, desfecho de cada réu, pena, regime e juiz que assinou) foram escritos para este repositório.
+
+Os pacotes juscraper (Python) e [tjsp](https://github.com/jjesusfilho/tjsp) (R, José de Jesus Filho) também foram usados na validação cruzada da coleta, descrita a seguir.
+
 ## Validação
 
 A coleta usa um único instrumento: este robô. Dois pacotes de referência servem para validar amostras, em `validacao/`:
