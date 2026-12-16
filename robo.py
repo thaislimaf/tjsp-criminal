@@ -9,7 +9,8 @@
 #   0. CONFERÊNCIA DOS ZEROS (conferir_zeros.py): confere, por mês,
 #      as janelas gravadas com zero antes da correção da contagem de
 #      14/12/2026 e manda refazer as que tinham sentenças. Depois da
-#      primeira vez, leva segundos.
+#      primeira vez, leva segundos. Roda de novo depois da etapa 1 de
+#      cada ano, para os meses que ela gravou com zero (0.4.0).
 #   1. MAPA DAS CLASSES (mapear_classes_cjpg.py): conta, sem baixar,
 #      o total anunciado de cada classe criminal em cada ano. Só faz
 #      as contagens que ainda faltam; depois da primeira vez, leva
@@ -21,9 +22,11 @@
 #      baixa só o que falta. Se sobrar janela incompleta ou processo
 #      pendente (o TJSP derrubou a coleta), espera 15 min e repete,
 #      até 3 voltas.
-#   3. LEITURA E EXPORTAÇÃO (etapas 3, 4, 4b e 5): relê a base INTEIRA
-#      e grava os .dta. Demora horas (~3,5 h em dez/2026) e cresce com
-#      a base, por isso NÃO roda depois de cada ano: roda quando houve
+#   3. LEITURA E EXPORTAÇÃO (etapas 3, 4, 4b e 5): lê o que é novo
+#      (o resto vem do cache_leitura.sqlite, desde a 0.4.0) e grava os
+#      .dta. A primeira leitura, ou a primeira depois de mudar
+#      regras.py ou reu_sentenca.py, lê a base inteira (~3,5 h em
+#      dez/2026, antes da leitura em paralelo). Roda quando houve
 #      coleta nova e já se passaram HORAS_ENTRE_LEITURAS desde a última
 #      leitura, e sempre no fim, se houve coleta nova.
 #
@@ -109,7 +112,8 @@ def coletar_ano(ano):
     for volta in range(1, MAX_VOLTAS + 1):
         print(f"\n######## {ano}: volta {volta} ########", flush=True)
         rodar("etapa1_cjpg.py", "--inicio", f"{ano}-01-01", "--fim", f"{ano}-12-31")
-        rodar("etapa2_cpopg.py", "--aleatorio")
+        rodar("conferir_zeros.py")   # meses com zero no total: segunda consulta
+        rodar("etapa2_cpopg.py", "--aleatorio", "--refazer-erros")
         inc, pend = falta_no_ano(ano)
         if inc == 0 and pend == 0:
             return

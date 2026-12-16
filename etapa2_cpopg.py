@@ -18,6 +18,15 @@
 #
 # O HTML bruto fica guardado no banco; a leitura é a etapa 3.
 #
+# BLOQUEIO (0.4.0): página sem o número do processo vira "sem_acesso"
+# (segredo de justiça) e não é baixada de novo. Uma página de bloqueio
+# ou de erro do TJSP tem a mesma cara; por isso, depois de
+# SEM_ACESSO_SEGUIDOS processos seguidos assim, o robô para e eles
+# voltam para a fila (também quando ele para por outro motivo logo
+# depois de alguns assim). Os "sem_acesso" de coletas antigas podem
+# ser baixados de novo com --refazer-sem-acesso; os que continuam
+# "sem_acesso" não contam para a parada.
+#
 # Uso:
 #   python etapa2_cpopg.py                 (todos os pendentes)
 #   python etapa2_cpopg.py --limite 50     (só 50 processos)
@@ -25,6 +34,7 @@
 #                                           uma amostra aleatória
 #                                           se você parar no meio)
 #   python etapa2_cpopg.py --refazer-erros
+#   python etapa2_cpopg.py --refazer-sem-acesso
 #   python etapa2_cpopg.py --sem-movs      (só a página do processo)
 #   python etapa2_cpopg.py --com-movs      (página + movimentações; o
 #                                           padrão vem do config:
@@ -45,6 +55,7 @@ from base import Esaj, RoboParado, agora, comprimir, conectar, log
 RE_CURSOR_1 = re.compile(r'id="cursorMovimentacoesPaginado"[^>]*value="([^"]+)"')
 RE_CURSOR_N = re.compile(r'<tr[^>]*id="trCursorMovimentacoes"[^>]*data-cursor="([^"]+)"'
                          r'|<tr[^>]*data-cursor="([^"]+)"[^>]*id="trCursorMovimentacoes"')
+SEM_ACESSO_SEGUIDOS = 20
 
 
 def proximo_cursor(html, primeira):
@@ -99,6 +110,7 @@ def main():
     ap.add_argument("--limite", type=int, default=None)
     ap.add_argument("--aleatorio", action="store_true")
     ap.add_argument("--refazer-erros", action="store_true")
+    ap.add_argument("--refazer-sem-acesso", action="store_true")
     ap.add_argument("--sem-movs", action="store_true")
     ap.add_argument("--com-movs", action="store_true")
     ap.add_argument("--lista", default=None)
@@ -109,7 +121,7 @@ def main():
     if a.lista:
         # fase 2: processos escolhidos que ainda não têm as movimentações
         alvo = {l.strip() for l in open(a.lista, encoding="utf-8") if l.strip()}
-        fila = [cd for cd, idp, st, comp in con.execute(
+        fila = [(cd, st) for cd, idp, st, comp in con.execute(
                     "SELECT cd_processo, id_processo, status, completo FROM cpopg_processo")
                 if (cd in alvo or idp in alvo) and not (st == "ok" and comp == 1)]
         if a.aleatorio:
@@ -117,21 +129,29 @@ def main():
             random.shuffle(fila)
         fila = fila[:a.limite] if a.limite else fila
     else:
-        estados = "('pendente','erro')" if a.refazer_erros else "('pendente')"
-        sql = f"SELECT cd_processo FROM cpopg_processo WHERE status IN {estados}"
+        estados = ["pendente"] + ["erro"] * a.refazer_erros + ["sem_acesso"] * a.refazer_sem_acesso
+        sql = f"SELECT cd_processo, status FROM cpopg_processo WHERE status IN ({','.join('?' * len(estados))})"
         sql += " ORDER BY random()" if a.aleatorio else " ORDER BY cd_processo"
         if a.limite:
             sql += f" LIMIT {int(a.limite)}"
-        fila = [r[0] for r in con.execute(sql)]
+        fila = con.execute(sql, estados).fetchall()
     log.info(f"ETAPA 2 (CPOPG): {len(fila)} processos na fila.")
 
     esaj = Esaj()
     contagem = {"ok": 0, "sem_acesso": 0, "erro": 0}
+    seguidos = []   # viraram sem_acesso em sequência (os que já eram não contam)
     try:
-        for i, cd in enumerate(fila, 1):
+        for i, (cd, antes) in enumerate(fila, 1):
             try:
                 st, n = baixar_processo(esaj, con, cd, com_movs=com_movs)
                 contagem[st] += 1
+                if st == "ok":
+                    seguidos = []
+                elif st == "sem_acesso" and antes != "sem_acesso":
+                    seguidos.append(cd)
+                if len(seguidos) >= SEM_ACESSO_SEGUIDOS:
+                    raise RoboParado(f"{len(seguidos)} processos seguidos sem os dados básicos: provável bloqueio "
+                                     f"ou página de erro do TJSP.")
             except RoboParado:
                 raise
             except Exception as e:  # erro de leitura de um processo não para o robô
@@ -143,7 +163,10 @@ def main():
             if i % 25 == 0 or i == len(fila):
                 log.info(f"  {i}/{len(fila)} processos | {contagem} | {esaj.n_requisicoes} requisições")
     except RoboParado as e:
-        log.error(f"ROBÔ PAROU: {e} Rode de novo mais tarde; ele recomeça de onde parou.")
+        with con:   # os sem_acesso logo antes da parada podem ser a página de bloqueio
+            con.executemany("UPDATE cpopg_processo SET status='pendente' WHERE cd_processo=?", [(x,) for x in seguidos])
+        log.error(f"ROBÔ PAROU: {e} {len(seguidos)} processos sem_acesso voltaram para a fila. "
+                  f"Rode de novo mais tarde; ele recomeça de onde parou.")
     except KeyboardInterrupt:
         log.info("Interrompido pelo usuário. O que já foi salvo continua no banco.")
     finally:

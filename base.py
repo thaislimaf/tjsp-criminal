@@ -6,12 +6,17 @@
 # ser refeita e corrigida sem baixar nada de novo.
 # ============================================================
 
+import hashlib
+import json
 import logging
+import os
 import random
 import sqlite3
 import time
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
+from pathlib import Path
 
 import requests
 
@@ -67,6 +72,13 @@ CREATE TABLE IF NOT EXISTS cpopg_bruto (
     cd_processo TEXT, tipo TEXT, pagina INTEGER, html BLOB,
     PRIMARY KEY (cd_processo, tipo, pagina)
 );
+-- Meses conferidos: total do mês no site x soma das janelas (conferir_zeros.py).
+-- Sem conferido_em: mês que a etapa 1 gravou com zero, a conferir de novo.
+CREATE TABLE IF NOT EXISTS cjpg_zero_mes (
+    classe TEXT, mes TEXT, total_site INTEGER, soma_janelas INTEGER,
+    n_janelas_refazer INTEGER, conferido_em TEXT,
+    PRIMARY KEY (classe, mes)
+);
 """
 
 
@@ -90,6 +102,63 @@ def descomprimir(blob):
 
 def agora():
     return datetime.now().isoformat(timespec="seconds")
+
+
+# ----- CACHE DA LEITURA (etapas 3 e 4b) -------------------------
+# O resultado da leitura de cada sentença e de cada processo fica num
+# banco à parte, com a impressão digital do código que o gerou. Na rodada
+# seguinte só se lê o que é novo, o que foi baixado de novo ou o que uma
+# regra alterada invalida. Para reler tudo, apague cache_leitura.sqlite.
+def versao(*arquivos):
+    h = hashlib.sha1()
+    for a in arquivos:
+        h.update((Path(__file__).parent / a).read_bytes())
+    return h.hexdigest()[:12]
+
+
+def abrir_cache():
+    con = sqlite3.connect(config.PASTA_TRABALHO / "cache_leitura.sqlite", timeout=60)
+    con.execute("CREATE TABLE IF NOT EXISTS cache (tipo TEXT, chave TEXT, versao TEXT, dados BLOB, PRIMARY KEY (tipo, chave))")
+    return con
+
+
+def chaves_no_cache(con, tipo, versao):
+    return {r[0] for r in con.execute("SELECT chave FROM cache WHERE tipo=? AND versao=?", (tipo, versao))}
+
+
+def ler_cache(con, tipo, versao, chaves):
+    out = {}
+    for i in range(0, len(chaves), 900):
+        bloco = chaves[i:i + 900]
+        for k, blob in con.execute(f"SELECT chave, dados FROM cache WHERE tipo=? AND versao=? AND chave IN "
+                                   f"({','.join('?' * len(bloco))})", [tipo, versao, *bloco]):
+            out[k] = json.loads(descomprimir(blob))
+    return out
+
+
+def gravar_cache(con, tipo, versao, itens):
+    with con:
+        con.executemany("INSERT OR REPLACE INTO cache VALUES (?,?,?,?)",
+                        [(tipo, k, versao, comprimir(json.dumps(v, ensure_ascii=False))) for k, v in itens.items()])
+
+
+def limpar_cache(con, tipo, chaves_validas):
+    """Apaga o que não vale mais (processo baixado de novo, sentença que saiu da base)."""
+    velhas = [(tipo, k) for (k,) in con.execute("SELECT chave FROM cache WHERE tipo=?", (tipo,)) if k not in chaves_validas]
+    with con:
+        con.executemany("DELETE FROM cache WHERE tipo=? AND chave=?", velhas)
+
+
+def em_paralelo(f, lotes, n):
+    """f em cada item de cada lote. Com muitos itens (n), usa os núcleos do
+    computador: a leitura não depende da rede."""
+    if n < 300:
+        for lote in lotes:
+            yield [f(x) for x in lote]
+        return
+    with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
+        for lote in lotes:
+            yield list(ex.map(f, lote, chunksize=16))
 
 
 def n_resultados(html):

@@ -38,7 +38,7 @@ Um único comando: **`robo.bat`** (clique duas vezes). Ele chama `robo.py`, que 
 1. a conferência das janelas gravadas com zero antes da correção da contagem de 14/12/2026 (`conferir_zeros.py`; depois da primeira vez, leva segundos);
 2. o mapa das classes do CJPG (`mapear_classes_cjpg.py`), só com as contagens que faltam;
 3. a coleta (etapas 1 e 2) de `ANO_INICIO` a `ANO_FIM` (`config.py`), ano a ano. O que já foi baixado é pulado, e, se o TJSP derrubar a coleta, ele espera 15 min e repete (até 3 voltas);
-4. a leitura e a exportação (etapas 3, 4, 4b e 5), que relêem a base inteira e demoram horas. Rodam no máximo uma vez a cada 24 h durante a coleta e sempre no fim, se houve coleta nova.
+4. a leitura e a exportação (etapas 3, 4, 4b e 5). Desde a 0.4.0 elas leem só o que é novo e guardam o resto em `cache_leitura.sqlite`; a primeira leitura, ou a primeira depois de mudar `regras.py` ou `reu_sentenca.py`, relê a base inteira. Rodam no máximo uma vez a cada 24 h durante a coleta e sempre no fim, se houve coleta nova.
 
 Outros modos: `robo.bat ler` (só relê e exporta, sem acessar o TJSP) e `robo.bat status`. Anos e classes se mudam no `config.py`. Desde a 0.3.0, `robo.bat` substitui `coletar_ano.bat`, `rodar_anos.bat`, `rodar_robo.bat` e `ler_e_exportar.bat`.
 
@@ -58,8 +58,9 @@ Algumas opções:
 - `TJSP_ROBO_TRABALHO`: variável de ambiente que define a pasta do banco. O padrão é `~/TJSP_ROBO`.
 - `TJSP_ROBO_EXPORTACAO`: variável de ambiente que define a pasta dos `.dta`.
 - `etapa2_cpopg.py --lista processos.txt`: baixa as movimentações só dos processos listados, um número CNJ ou código por linha.
+- `etapa2_cpopg.py --refazer-sem-acesso`: baixa de novo os processos marcados `sem_acesso`, por exemplo os de um dia com bloqueio do TJSP (`status.py` mostra os dias com mais `sem_acesso`).
 
-As etapas 1 e 2 podem ser interrompidas a qualquer momento e recomeçam de onde pararam. As etapas 3 e 4 não acessam a internet. Elas podem ser refeitas, por exemplo, depois de mudar uma regra em `regras.py`.
+As etapas 1 e 2 podem ser interrompidas a qualquer momento e recomeçam de onde pararam. As etapas 3 e 4 não acessam a internet. Elas podem ser refeitas, por exemplo, depois de mudar uma regra em `regras.py`: a mudança invalida o cache da leitura, e tudo é lido de novo. Para forçar a releitura, apague `cache_leitura.sqlite`.
 
 ## Cuidados com o servidor
 
@@ -110,7 +111,7 @@ A validação manual de uma amostra aleatória de sentenças completa a conferê
 - Só entram processos com sentença publicada no CJPG. Processos suspensos, em andamento ou arquivados sem decisão ficam de fora.
 - O juiz da página do processo é o juiz atual da vara. Quem assinou a sentença está em `magistrado` (CJPG).
 - Os eventos das movimentações valem para o processo, não para cada réu. A variável `n_reus` permite separar os processos com mais de um réu.
-- Processos em segredo de justiça ficam com `status = sem_acesso`.
+- Processos em segredo de justiça ficam com `status = sem_acesso`. Uma página de bloqueio do TJSP tem a mesma cara; por isso, 20 processos seguidos assim voltam para a fila e param o robô.
 
 ## Dados pessoais
 

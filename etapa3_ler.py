@@ -6,6 +6,11 @@
 # PASTA_TRABALHO/tabelas). Pode ser rodada quantas vezes quiser:
 # se você mudar uma regra em regras.py, basta rodar de novo.
 #
+# Desde a versão 0.4.0 só lê de novo o que mudou: sentenças e
+# processos novos, processos baixados de novo e tudo, se regras.py
+# ou este arquivo mudarem (cache_leitura.sqlite, ver base.py). O
+# texto das sentenças não vai mais para a tabela de decisões.
+#
 #   processos        1 linha por processo (dados da página, partes,
 #                    datas do primeiro evento de cada tipo)
 #   partes           1 linha por parte (réus marcados)
@@ -30,7 +35,8 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 
 import config
 import regras as R
-from base import conectar, descomprimir, log
+from base import abrir_cache, chaves_no_cache, conectar, descomprimir, em_paralelo, gravar_cache, ler_cache, limpar_cache, \
+    log, versao
 
 PASTA_TAB = config.PASTA_TRABALHO / "tabelas"
 LOTE = 1000  # processos por arquivo parcial (evita estourar a memória)
@@ -235,34 +241,68 @@ def gravar(nome, linhas, lote):
     pd.DataFrame(linhas).to_parquet(pasta / f"parte_{lote:05d}.parquet", index=False)
 
 
-def ler_decisoes(con):
-    linhas = []
-    for row in con.execute("SELECT hash, cd_processo, id_processo, classe, assunto, magistrado, comarca, foro, vara, "
-                           "data_disponibilizacao, janela_data, texto, doc_ref FROM cjpg_decisao"):
-        txt = descomprimir(row[11])
-        d = dict(zip(["hash", "cd_processo", "id_processo", "classe", "assunto", "magistrado", "comarca", "foro",
-                      "vara", "data_disponibilizacao", "data_janela"], row[:11]))
-        d["data_disponibilizacao"] = data_br(d["data_disponibilizacao"]) or d["data_janela"]
-        d["doc_ref"] = row[12]
-        # sem texto no CJPG: em geral é uma certidão (ex.: trânsito em
-        # julgado) indexada na base de julgados, não a sentença em si;
-        # o PDF pode ser aberto com doc_ref (ver LEIAME)
-        d["tem_texto"] = int(bool(txt.strip()))
-        d.update(R.classificar_sentenca(txt))
-        if not d["tem_texto"]:
-            d["resultado"] = "sem_texto"
+def extrair_decisao(txt):
+    """Tudo o que sai do texto de uma sentença (vai para o cache)."""
+    # sem texto no CJPG: em geral é uma certidão (ex.: trânsito em
+    # julgado) indexada na base de julgados, não a sentença em si;
+    # o PDF pode ser aberto com doc_ref (ver LEIAME)
+    d = {"tem_texto": int(bool(txt.strip()))}
+    d.update(R.classificar_sentenca(txt))
+    if not d["tem_texto"]:
+        d["resultado"] = "sem_texto"
+    d.update(R.qualificacao(txt))
+    nomes, estourou = R.nomes_reu_texto_info(txt)
+    d["nome_timeout"] = int(estourou)
+    d["nomes_texto"] = "; ".join(n for _, n in nomes)[:500] or None
+    d["nomes_texto_fonte"] = nomes[0][0] if nomes else None
+    d["n_nomes_texto"] = len(nomes)
+    d["tamanho_texto"] = len(txt)
+    # todos os nomes com a fonte, para a etapa 4 não refazer a busca
+    d["nomes_texto_fontes"] = "\n".join(f"{f}\t{n}" for f, n in nomes)
+    return d
 
-        d.update(R.qualificacao(txt))
-        nomes, estourou = R.nomes_reu_texto_info(txt)
-        d["nome_timeout"] = int(estourou)
-        if estourou or d["filiacao_timeout"]:
-            log.warning(f"  {d['hash']}: busca de nome/filiação passou de {R.TEMPO_MAX_REGEX} s; marcada e seguindo.")
-        d["nomes_texto"] = "; ".join(n for _, n in nomes)[:500] or None
-        d["nomes_texto_fonte"] = nomes[0][0] if nomes else None
-        d["n_nomes_texto"] = len(nomes)
-        d["tamanho_texto"] = len(txt)
-        d["texto"] = txt
-        linhas.append(d)
+
+def _extrair(item):
+    h, blob = item
+    return h, extrair_decisao(descomprimir(blob))
+
+
+def _ler(item):
+    cd, brutos = item
+    try:
+        return cd, ler_processo(cd, brutos)
+    except Exception as e:
+        return cd, {"erro": f"{type(e).__name__}: {str(e)[:300]}"}
+
+
+def ler_decisoes(con, cache):
+    v = versao("regras.py", "etapa3_ler.py")
+    meta = con.execute("SELECT hash, cd_processo, id_processo, classe, assunto, magistrado, comarca, foro, vara, "
+                       "data_disponibilizacao, janela_data, doc_ref FROM cjpg_decisao").fetchall()
+    feitas = chaves_no_cache(cache, "decisao", v)
+    faltam = [r[0] for r in meta if r[0] not in feitas]
+    log.info(f"  {len(meta)} decisões, {len(faltam)} lidas agora (o resto vem do cache)")
+    lotes = (con.execute(f"SELECT hash, texto FROM cjpg_decisao WHERE hash IN ({','.join('?' * len(b))})", b).fetchall()
+             for b in (faltam[i:i + LOTE] for i in range(0, len(faltam), LOTE)))
+    estouradas = {}   # passou do limite de tempo: fica fora do cache e é relida na próxima rodada
+    for res in em_paralelo(_extrair, lotes, len(faltam)):
+        for h, d in res:
+            if d["nome_timeout"] or d["filiacao_timeout"]:
+                log.warning(f"  {h}: busca de nome/filiação passou de {R.TEMPO_MAX_REGEX} s; marcada e seguindo.")
+                estouradas[h] = d
+        gravar_cache(cache, "decisao", v, {h: d for h, d in res if h not in estouradas})
+    limpar_cache(cache, "decisao", {r[0] for r in meta})
+    linhas = []
+    for ini in range(0, len(meta), LOTE):
+        bloco = meta[ini:ini + LOTE]
+        lidas = ler_cache(cache, "decisao", v, [r[0] for r in bloco])
+        for row in bloco:
+            d = dict(zip(["hash", "cd_processo", "id_processo", "classe", "assunto", "magistrado", "comarca", "foro",
+                          "vara", "data_disponibilizacao", "data_janela"], row[:11]))
+            d["data_disponibilizacao"] = data_br(d["data_disponibilizacao"]) or d["data_janela"]
+            d["doc_ref"] = row[11]
+            d.update(lidas.get(row[0]) or estouradas[row[0]])
+            linhas.append(d)
     return pd.DataFrame(linhas)
 
 
@@ -271,32 +311,51 @@ def main():
         shutil.rmtree(PASTA_TAB)
     PASTA_TAB.mkdir(parents=True)
     con = conectar()
+    cache = abrir_cache()
 
     log.info("ETAPA 3: lendo decisões do CJPG...")
-    dec = ler_decisoes(con)
+    dec = ler_decisoes(con, cache)
     if len(dec):
         dec.to_parquet(PASTA_TAB / "decisoes.parquet", index=False)
     log.info(f"  {len(dec)} decisões | resultado: {dec['resultado'].value_counts(dropna=False).to_dict() if len(dec) else {}}")
 
-    cds = [r[0] for r in con.execute("SELECT cd_processo FROM cpopg_processo WHERE status='ok' ORDER BY cd_processo")]
-    log.info(f"ETAPA 3: lendo {len(cds)} processos do CPOPG...")
+    v = versao("regras.py", "etapa3_ler.py")
+    procs = con.execute("SELECT cd_processo, baixado_em FROM cpopg_processo WHERE status='ok' ORDER BY cd_processo").fetchall()
+    chave = {cd: f"{cd}|{b}" for cd, b in procs}   # baixado de novo = chave nova
+    feitos = chaves_no_cache(cache, "processo", v)
+    faltam = [cd for cd, _ in procs if chave[cd] not in feitos]
+    log.info(f"ETAPA 3: lendo {len(procs)} processos do CPOPG, {len(faltam)} agora (o resto vem do cache)...")
+
+    def brutos(bloco):
+        out = {cd: {} for cd in bloco}
+        for cd, tipo, pag, html in con.execute(f"SELECT cd_processo, tipo, pagina, html FROM cpopg_bruto "
+                                               f"WHERE cd_processo IN ({','.join('?' * len(bloco))})", bloco):
+            out[cd][(tipo, pag)] = descomprimir(html)
+        return list(out.items())
+
+    falhas = {}
+    for res in em_paralelo(_ler, (brutos(faltam[i:i + LOTE]) for i in range(0, len(faltam), LOTE)), len(faltam)):
+        for cd, x in res:
+            if isinstance(x, dict):
+                falhas[cd] = x["erro"]
+                log.warning(f"  leitura falhou em {cd}: {x['erro']}")
+        gravar_cache(cache, "processo", v, {chave[cd]: x for cd, x in res if cd not in falhas})
+    limpar_cache(cache, "processo", set(chave.values()))
+
+    cds = [cd for cd, _ in procs]
     titulos = Counter()
     mapa_eventos = {}
     for lote, ini in enumerate(range(0, len(cds), LOTE), 1):
         bloco = cds[ini:ini + LOTE]
         acum = {k: [] for k in ["processos", "partes", "movimentacoes", "eventos", "audiencias",
                                 "historico_classes", "incidentes", "delegacia"]}
-        marc = ",".join("?" * len(bloco))
-        brutos = {}
-        for cd, tipo, pag, html in con.execute(
-                f"SELECT cd_processo, tipo, pagina, html FROM cpopg_bruto WHERE cd_processo IN ({marc})", bloco):
-            brutos.setdefault(cd, {})[(tipo, pag)] = descomprimir(html)
+        lidos = ler_cache(cache, "processo", v, [chave[cd] for cd in bloco])
         for cd in bloco:
-            try:
-                p, partes, movs, evs, aud, hist, inc, deleg = ler_processo(cd, brutos.get(cd, {}))
-            except Exception as e:
-                log.warning(f"  leitura falhou em {cd}: {type(e).__name__}: {e}")
+            if chave[cd] not in lidos:   # a leitura falhou: o processo fica na base, marcado
+                acum["processos"].append({"cd_processo": cd, "erro_leitura": falhas.get(cd)})
                 continue
+            p, partes, movs, evs, aud, hist, inc, deleg = lidos[chave[cd]]
+            p["erro_leitura"] = None
             acum["processos"].append(p)
             acum["partes"] += partes
             acum["movimentacoes"] += movs
@@ -314,8 +373,9 @@ def main():
 
     pd.DataFrame([{"titulo": t, "n": n, "evento": mapa_eventos.get(t)} for t, n in titulos.most_common()]) \
         .to_csv(PASTA_TAB / "titulos_movimentacao.csv", index=False, encoding="utf-8-sig", sep=";")
-    log.info(f"ETAPA 3 concluída. Tabelas em {PASTA_TAB}")
+    log.info(f"ETAPA 3 concluída: {len(falhas)} processos com erro de leitura (erro_leitura). Tabelas em {PASTA_TAB}")
     con.close()
+    cache.close()
 
 
 if __name__ == "__main__":

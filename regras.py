@@ -112,12 +112,19 @@ RE_DEFENSORIA = re.compile(r"DEFENSORIA|DEF\.? ?PUB|DEFENSOR PUBLICO|CONVENIO")
 # sem ela, usam-se os últimos TAMANHO_DISPOSITIVO caracteres.
 TAMANHO_DISPOSITIVO = 4000
 MAX_DISPOSITIVO = 15000
-RE_INICIO_DISPOSITIVO = re.compile(
-    r"\bDISPOSITIVO\b|(ANTE|DIANTE|PELO|EM FACE|EM VISTA) D[OE] EXPOSTO|ISTO POSTO|POSTO ISSO|ISSO POSTO|"
-    r"POR ESTES FUNDAMENTOS|POR ESSES FUNDAMENTOS|POR TODO O EXPOSTO")
+# Vale também para o reu_sentenca.py. Até a versão 0.3.1 esta regra não
+# reconhecia "ANTE O EXPOSTO" nem "PELO EXPOSTO" e o dispositivo começava
+# num "DIANTE DO EXPOSTO" da fundamentação.
+RE_INICIO_DISPOSITIVO = re.compile((
+    r"\bDISPOSITIVO\b|\b(ANTE|DIANTE|PELO|EM FACE|EM VISTA|POR) (DE )?(TODO )?((D?O|DE|DO|TUDO O|TUDO) )?(QUE FOI |ACIMA )?EXPOSTO|"
+    r"ISTO POSTO|POSTO ISSO|ISSO POSTO|POSTO ISTO|ISTO EXPOSTO|POR ESTES FUNDAMENTOS|POR ESSES FUNDAMENTOS|EX POSITIS"
+).replace(" ", r"\s+"))
+# "Condeno a Fazenda do Estado ao pagamento dos honorários do dativo",
+# "CONDENO o querelante nas custas": não é a condenação de um réu
+NAO_REU = r"(?! (?:O |A |OS |AS )?(?:FAZENDA|ESTADO|MUNICIPIO|UNIAO|QUERELANTES?|ASSISTENTE)\b)"
 SENTENCA = {
     "parcial":      r"PARCIALMENTE PROCEDENTE|PROCEDENTE EM PARTE",
-    "condena":      r"JULG(O|A-SE) (TOTALMENTE )?PROCEDENTE|\bCONDENO\b|PARA CONDENAR|"
+    "condena":      r"JULG(O|A-SE) (TOTALMENTE )?PROCEDENTE|\bCONDENO\b" + NAO_REU + "|PARA CONDENAR" + NAO_REU + "|"
                     r"\bCONDENAR (O|A|OS|AS) (REU|RE|ACUSAD|DENUNCIAD|SENTENCIAD)",
     "absolve":      r"\bABSOLVO\b|JULG(O|A-SE) IMPROCEDENTE|PARA ABSOLVER|"
                     r"\bABSOLVER (O|A|OS|AS) (REU|RE|ACUSAD|DENUNCIAD)",
@@ -158,6 +165,21 @@ EVENTOS_TEXTO_C = [(e, re.compile(r)) for e, r in EVENTOS_TEXTO]
 SENTENCA_C = compilar(SENTENCA)
 SENTENCA_EXTRA_C = compilar(SENTENCA_EXTRA)
 SENTENCA_TEXTO_INTEIRO_C = compilar(SENTENCA_TEXTO_INTEIRO)
+
+
+# "N anos" que não é a pena: idade ("então com 19 anos", "menor de 21
+# anos"), comparação ("inferior a 4 anos"), prescrição e período de prova
+_NAO_PENA_ANTES = re.compile((
+    r"(\b(CONTANDO|CONTAVA|ENTAO) COM|\bMENOR(ES)? DE|\bMAIOR(ES)? DE|\bMENOS DE|\bMAIS DE|\bIDADE DE|\bTINHA|\bCONTAVA|\bCONTANDO|"
+    r"\bINFERIOR(ES)? A|\bSUPERIOR(ES)? A|\bEXCEDE\w*|\bEXCEDENTE A|\bULTRAPASS\w*|\bPRESCREVE\w* EM|"
+    r"\bPRESCRICIONAL DE|\bPERIODO DE PROVA DE|\bPRAZO DE PROVA DE)"
+).replace(" ", r"\s+") + r"\s*$")
+_NAO_PENA_DEPOIS = re.compile(r"\s*(DE\s+IDADE|INCOMPLETOS|COMPLETOS)")
+
+
+def nao_e_pena(t, m):
+    """m: busca de "N anos" no texto normalizado t."""
+    return bool(_NAO_PENA_ANTES.search(t, max(0, m.start() - 30), m.start()) or _NAO_PENA_DEPOIS.match(t, m.end()))
 
 
 def eventos_do_titulo(titulo_norm):
@@ -201,8 +223,9 @@ def classificar_sentenca(texto):
     out = {"resultado": resultado}
     out.update({k: int(bool(r.search(disp))) for k, r in SENTENCA_EXTRA_C.items()})
     out.update({k: int(bool(r.search(t))) for k, r in SENTENCA_TEXTO_INTEIRO_C.items()})
-    # pena total aproximada: primeira menção a "X anos" e "Y meses" no dispositivo
-    m = re.search(r"(\d{1,2})\s*(?:\([^)]{0,30}\)\s*)?ANOS?", disp)
+    # pena total aproximada: primeira menção a "X anos" (que não seja idade,
+    # comparação ou prazo) e "Y meses" no dispositivo
+    m = next((m for m in re.finditer(r"(\d{1,2})\s*(?:\([^)]{0,30}\)\s*)?ANOS?", disp) if not nao_e_pena(disp, m)), None)
     out["pena_anos_aprox"] = int(m.group(1)) if m else None
     m = re.search(r"(\d{1,2})\s*(?:\([^)]{0,30}\)\s*)?MES(?:ES)?", disp)
     out["pena_meses_aprox"] = int(m.group(1)) if m else None

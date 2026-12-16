@@ -48,14 +48,11 @@ def _rx(p):
     return re.compile(p.replace(" ", r"\s+"))
 
 
-# Início do dispositivo. Mais amplo que regras.RE_INICIO_DISPOSITIVO,
-# que não reconhece "ANTE O EXPOSTO" (só "ANTE DO EXPOSTO").
-RE_INICIO_DISPOSITIVO = _rx(
-    r"\bDISPOSITIVO\b|\b(ANTE|DIANTE|PELO|EM FACE|EM VISTA|POR) (DE )?(TODO )?(D?O|DE|DO|TUDO O|TUDO) (QUE FOI |ACIMA )?EXPOSTO|"
-    r"ISTO POSTO|POSTO ISSO|ISSO POSTO|POSTO ISTO|ISTO EXPOSTO|POR ESTES FUNDAMENTOS|POR ESSES FUNDAMENTOS|EX POSITIS")
+RE_INICIO_DISPOSITIVO = R.RE_INICIO_DISPOSITIVO
 
 VERBOS = [
-    ("condenacao", _rx(r"\bCONDENO\b|\bCONDENAR\b|\bCONDENANDO\b|\bCONDENA-L[OA]S?\b|JULGO (TOTALMENTE |PARCIALMENTE )?PROCEDENTE|PROCEDENTE EM PARTE|"
+    ("condenacao", _rx(r"\bCONDENO\b" + R.NAO_REU + r"|\bCONDENAR\b" + R.NAO_REU + r"|\bCONDENANDO\b" + R.NAO_REU +
+                       r"|\bCONDENA-L[OA]S?\b|JULGO (TOTALMENTE |PARCIALMENTE )?PROCEDENTE|PROCEDENTE EM PARTE|"
                        r"\bDECLARAR (O|A|OS|AS) (CO-?)?(REUS?|RES?|ACUSAD[OA]S?|DENUNCIAD[OA]S?|SENTENCIAD[OA]S?)\b")),
     ("absolvicao", _rx(r"\bABSOLVO\b|\bABSOLVER\b|\bABSOLVENDO\b|\bABSOLVE-L[OA]S?\b|JULGO IMPROCEDENTE")),
     ("extincao_punibilidade", _rx(r"(DECLARO|JULGO|DECRETO|RECONHECO|DECLARAR|JULGAR|DECRETAR)( \w+){0,2} (EXTINT[AO]S?( AS? (PUNIBILIDADES?|PRETENSAO PUNITIVA))?|A EXTINCAO DA (PUNIBILIDADE|PRETENSAO PUNITIVA))|EXTINTA A PUNIBILIDADE")),
@@ -86,6 +83,24 @@ def desfecho_principal(resultado):
     return princ, int("condenacao" in res and "absolvicao" in res)
 
 
+def alertas(linha):
+    """Combinações que o Código Penal não permite (art. 33, § 2º; art. 77), salvo
+    detração (art. 387, § 2º, do CPP), ou raras (substituição acima de 4 anos, só em
+    crime culposo): linhas para conferir, não erros certos."""
+    if linha["pena_total_anos"] is not None:
+        meses = linha["pena_total_anos"] * 12 + (linha["pena_total_meses"] or 0)
+    elif linha["pena_anos"] is not None or linha["pena_meses"] is not None:
+        meses = (linha["pena_anos"] or 0) * 12 + (linha["pena_meses"] or 0)
+    else:
+        return None
+    reg = linha["regime"] or ""
+    achados = [("regime_aberto_pena_acima_4", reg == "aberto" and meses > 48),
+               ("regime_nao_fechado_pena_acima_8", reg and "fechado" not in reg and meses > 96),
+               ("sursis_pena_acima_4", linha["sursis"] and meses > 48),
+               ("substituicao_pena_acima_4", linha["substituicao"] and meses > 48)]
+    return "; ".join(k for k, v in achados if v) or None
+
+
 # "CONDENAR o primeiro ... ABSOLVER o segundo": réu indicado pela posição (P28)
 RE_POSICAO = _rx(r"[\s,:]*(O|A) (PRIMEIR|SEGUND|TERCEIR|QUART|QUINT)[OA]\b")
 _ORDEM = {"PRIMEIR": 1, "SEGUND": 2, "TERCEIR": 3, "QUART": 4, "QUINT": 5}
@@ -102,7 +117,8 @@ RE_DECISAO_CITADA = [
 RE_OUTRA_PARTE = re.compile(r"(?:^|\s)(?:Requerente|Autora?|V[ií]tima|Querelante|Assistente|Representante)\s*:\s*\t?([^\r\n]+?)\s*"
                             r"(?=R[ée]u\w*\s*:|Indiciad|Denunciad|Averiguad|Acusad|Querelad|Juiz|$)", re.M | re.I)
 RE_NAO_PESSOA = re.compile(r"\b(DOCUMENTO|ASSINADO|DIGITALMENTE|IMPRESSAO|MARGEM|CONFORME|LEI|CODIGO|ARTIGO|PROCESSO|"
-                           r"SENTENCA|AUTOS|COMARCA|FORO|VARA|DELEGACIA|POLICIA)\b")
+                           r"SENTENCA|AUTOS|COMARCA|FORO|VARA|DELEGACIA|POLICIA|FAZENDA|ESTADO|MUNICIPIO|PREFEITURA|"
+                           r"MINISTERIO|QUERELANTE)\b")
 RE_SENT_ANTERIOR = _rx(r"(FOI|FORA|HAVIA SIDO) PROFERIDA (A )?SENTENCA|SENTENCA (CONDENATORIA )?(PROFERIDA|QUE|DE FLS)|SOBREVEIO SENTENCA")
 RE_EXTINGUE_PENA =_rx(r"CUMPRIMENTO (INTEGRAL |EFETIVO )?DAS? PENAS?|EXTINTA A PENA|PAGAMENTO DA (PENA DE )?MULTA")
 RE_PROSSEGUE = _rx(r"SUBSISTE|PROSSEG|PROSSIGA|DESMEMBR|AGUARDE-SE|AGUARDANDO")
@@ -123,9 +139,10 @@ _PART = r"(?:da|de|do|das|dos|DA|DE|DO|DAS|DOS|D')"          # sem "e": "e" sepa
 _PAL = rf"(?:{_PAL_M}|{_PAL_T})"
 _NOME_ITEM = re.compile(rf"{_PAL}(?:\s+(?:{_PART}\s+)?{_PAL}){{0,7}}")
 # qualificação entre nomes de uma lista: ", RG 22.272.064", ", portador do RG nº 48.421.312",
-# ", qualificado nos autos", "(RG ...)"
+# ", qualificado nos autos", "(RG ...)". Sem dois "\s*" seguidos: com eles,
+# um bloco de espaços entre o nome e a vírgula levava minutos (1.000 espaços: 25 s).
 _QUALIF_LISTA = re.compile(
-    r"(?:\s*,?\s*\(?\s*(?:portador[a]?\s+d[oa]\s+)?(?:R\.?\s?G\.?|C\.?P\.?F\.?)(?:\s*/?\s*SP)?\s*(?:n[º°o.]*\s*|n[úu]mero\s*)?[:\-]?\s*[\dxX.\-/]+\)?"
+    r"(?:\s*(?:,\s*)?(?:\(\s*)?(?:portador[a]?\s+d[oa]\s+)?(?:R\.?\s?G\.?|C\.?P\.?F\.?)(?:\s*(?:/\s*)?SP)?\s*(?:(?:n[º°o.]*|n[úu]mero)\s*)?(?:[:\-]\s*)?[\dxX.\-/]+\)?"
     r"|\s*,\s*(?:j[áa]\s+)?(?:devidamente\s+)?qualificad[oa]s?(?:\s+nos\s+autos)?"
     r"|\s*,\s*(?:vulgo|alcunha)\s+[\"“]?[^,;\"”]{1,40}[\"”]?)*", re.I)
 _SEP_LISTA = re.compile(r"\s*[,;]\s*(?:e\s+)?|\s+e\s+", re.I)
@@ -237,11 +254,16 @@ def _valor(s):
     return _UNID.get(s)
 
 
+def _anos(norm, a, b):
+    """Primeiro "N anos" entre a e b que não é idade, comparação ou prazo (regras.nao_e_pena)."""
+    return next((m for m in RE_ANOS.finditer(norm, a, b) if not R.nao_e_pena(norm, m)), None)
+
+
 def _anos_meses(norm, a, b):
     """Primeira pena (anos e meses) entre a e b. Meses só valem colados
     aos anos ("2 anos e 4 meses") ou, sem anos, seguidos do tipo de pena
     ("6 meses de detenção"). Devolve (anos, meses, posição do fim)."""
-    m = RE_ANOS.search(norm, a, b)
+    m = _anos(norm, a, b)
     # pena só em meses ANTES dos anos ("3 meses de detenção. Apesar da pena
     # ser inferior a 4 anos..."): vale a que vem primeiro
     for mm in RE_MESES.finditer(norm, a, m.start() if m else a):
@@ -260,7 +282,9 @@ def _anos_meses(norm, a, b):
 
 # ----- várias penas, uma por crime ("a) 3 anos de reclusão...; b) 3 meses de detenção...")
 RE_ITEM = re.compile(r"(?:^|[\s(:;,])(?:[A-H]|[IVX]{1,4})\s?\)\s|(?:^|[\s:;,])[A-H]\s?[-–]\s")
-RE_TOTAL = re.compile(rf"(TOTALIZ\w*|PERFAZ\w*|SOMAD\w*|SOMAM|SOMANDO|NO TOTAL( DE)?|TOTAL DE|PENA (FINAL |DEFINITIVA )?TOTAL|NO MONTANTE( DE)?)[\s,:]+(A |AS PENAS? DE |EM )?({_NUM})")
+# grupo "n": até a versão 0.3.1 o código lia o grupo 4, que é o "( DE)?" de
+# "NO MONTANTE", e o total informado nunca era achado
+RE_TOTAL = re.compile(rf"(TOTALIZ\w*|PERFAZ\w*|SOMAD\w*|SOMAM|SOMANDO|NO TOTAL( DE)?|TOTAL DE|PENA (FINAL |DEFINITIVA )?TOTAL|NO MONTANTE( DE)?)[\s,:]+(A |AS PENAS? DE |EM )?(?P<n>{_NUM})")
 RE_NAO_SOMA = _rx(r"CONTINUIDADE|CONTINUAD[OA]|ART(IGO)?\.?\s*7[01]\b|CONCURSO FORMAL|PENA-?\s?BASE|AUMENT\w*|REDU[ZC]\w*|FRACAO|ATENUANTE|AGRAVANTE")
 
 
@@ -268,7 +292,7 @@ def _penas(norm, a, b):
     """Todas as penas (anos, meses, tipo, início) em [a, b), na ordem do texto."""
     out, p = [], a
     while p < b:
-        ma = RE_ANOS.search(norm, p, b)
+        ma = _anos(norm, p, b)
         mm = next((x for x in RE_MESES.finditer(norm, p, ma.start() if ma else b)
                    if RE_PENA_TIPO.search(norm, x.end(), min(b, x.end() + 40))), None)
         if mm:
@@ -295,12 +319,16 @@ def _pena_total(norm, a, b):
     - senão, a única pena achada.
     Devolve (lista, anos_total, meses_total, origem)."""
     ps = _penas(norm, a, b)
-    itens = [x for x in ps if x[2] and RE_ITEM.search(norm[max(a, norm.rfind(";", a, x[3]) + 1, x[3] - 150):x[3]])]
+    mts = list(RE_TOTAL.finditer(norm, a, b))
+    # vale o último total, e só se nenhuma pena vier depois dele: um
+    # "totalizando" da dosimetria de um crime é a pena desse crime
+    mt = mts[-1] if mts and not any(x[3] > mts[-1].start("n") for x in ps) else None
+    itens = [x for x in ps if x[2] and RE_ITEM.search(norm[max(a, norm.rfind(";", a, x[3]) + 1, x[3] - 150):x[3]])
+             and not (mt and x[3] == mt.start("n"))]   # o total não é uma das penas
     lista = " | ".join(f"{x[0]}a {x[1]}m {x[2]}".replace(" 0m", "").replace("0a ", "").strip() for x in itens) \
         if len(itens) >= 2 else None
-    mt = RE_TOTAL.search(norm, a, b)
     if mt:
-        an, me, _ = _anos_meses(norm, mt.start(4), min(b, mt.start(4) + 80))
+        an, me, _ = _anos_meses(norm, mt.start("n"), min(b, mt.start("n") + 80))
         if an is not None or me is not None:
             return lista, an or 0, me or 0, "informado na sentença"
     if lista:
@@ -550,7 +578,8 @@ def reus_da_sentenca(texto, nomes_conhecidos=(), juiz_pagina=None, juiz_cjpg=Non
     # só o 1º réu; a lista completa está no relatório (amostra 200: C055,
     # C057, C133, C180, C188...)
     lista_relatorio = set()
-    for fonte, n in R.nomes_reu_texto(orig):
+    nomes_texto, estourou = R.nomes_reu_texto_info(orig)
+    for fonte, n in nomes_texto:
         if fonte == "cabecalho":
             cand.setdefault(n, set()).add("cabecalho")
         elif fonte == "qualificado":
@@ -919,5 +948,5 @@ def reus_da_sentenca(texto, nomes_conhecidos=(), juiz_pagina=None, juiz_cjpg=Non
     info = {"n_trechos": len(trechos), "resultados_no_dispositivo": "; ".join(dict.fromkeys(t[2] for t in trechos)),
             "inicio_dispositivo": re.sub(r"\s+", " ", orig[ini:ini + 200]).strip(),
             "reus_nao_citados": nao_citados, "juiz_texto": jt, "juiz_pagina": jp, "juiz_cjpg": jc,
-            "juiz_sentenca": js, "juiz_origem": jo}
+            "juiz_sentenca": js, "juiz_origem": jo, "nome_timeout": int(estourou)}
     return linhas, info

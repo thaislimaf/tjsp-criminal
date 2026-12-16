@@ -55,7 +55,7 @@ DA_SENTENCA = ["desfecho", "absolvicao_parcial", "resultado_reu", "artigos", "pe
                "pena_total_origem", "pena_por_crime", "dias_multa", "regime", "substituicao", "sursis",
                "pena_detracao", "preso_sentenca", "processo_segue", "juiz_sentenca", "juiz_origem", "juiz_texto",
                "juiz_cjpg", "juiz_pagina",
-               "situacao_nome", "achado_no_dispositivo"]
+               "situacao_nome", "achado_no_dispositivo", "alertas"]
 # colunas do processo (página do CPOPG)
 DO_PROCESSO = ["id_processo", "situacao", "classe", "assunto", "foro", "vara", "juiz_atual", "distribuicao_data",
                "distribuicao_tipo", "classe_inicial", "dt_flagrante", "reu_oculto", "tem_execucao",

@@ -20,13 +20,27 @@
 import re
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 import config
 import regras as R
-from base import log
+from base import conectar, descomprimir, log
 
 PASTA_TAB = config.PASTA_TRABALHO / "tabelas"
 OUT = config.PASTA_EXPORTACAO
+
+
+def gravar_textos():
+    """Texto integral das sentenças, lido do banco em lotes (a base inteira não cabe na memória)."""
+    esquema = pa.schema([(c, pa.string()) for c in ("hash", "cd_processo", "id_processo", "texto")])
+    con = conectar()
+    cur = con.execute("SELECT hash, cd_processo, id_processo, texto FROM cjpg_decisao")
+    with pq.ParquetWriter(OUT / "decisoes_texto.parquet", esquema) as w:
+        while lote := cur.fetchmany(5000):
+            h, cd, idp, t = zip(*lote)
+            w.write_table(pa.table([list(h), list(cd), list(idp), [descomprimir(x) for x in t]], schema=esquema))
+    con.close()
 
 
 def ler(nome):
@@ -67,11 +81,12 @@ def main():
 
     # decisão principal de cada processo: a primeira com resultado identificado
     if not dec.empty:
-        dec.drop(columns=["texto"]).to_parquet(OUT / "decisoes.parquet", index=False)
-        dec[["hash", "cd_processo", "id_processo", "texto"]].to_parquet(OUT / "decisoes_texto.parquet", index=False)
+        dec.drop(columns=["nomes_texto_fontes"]).to_parquet(OUT / "decisoes.parquet", index=False)
+        gravar_textos()
         principal = (dec[dec["resultado"].notna() & (dec["resultado"] != "sem_texto")].sort_values("data_disponibilizacao")
                      .drop_duplicates("cd_processo"))
-        principal = principal.drop(columns=["texto", "hash", "id_processo", "classe", "assunto", "comarca", "foro", "vara"])
+        principal = principal.drop(columns=["nomes_texto_fontes", "hash", "id_processo", "classe", "assunto", "comarca",
+                                            "foro", "vara"])
         principal = principal.rename(columns={c: f"sent_{c}" for c in principal.columns if c != "cd_processo"})
         principal = principal.rename(columns={"sent_data_disponibilizacao": "data_decisao"})
     else:
@@ -86,13 +101,16 @@ def main():
             n = R.normalizar(re.split(r"\s*[-–]\s*OUTROS? DOC|,", str(nome), flags=re.I)[0])
             if n:
                 nomes.append({"cd_processo": cd, "nome": n, "fonte": "cpopg"})
-    if not dec.empty and "nomes_texto" in dec:
-        for cd, txt in dec[["cd_processo", "texto"]].itertuples(index=False):
-            nomes += [{"cd_processo": cd, "nome": n, "fonte": f} for f, n in R.nomes_reu_texto(txt)]
+    if not dec.empty:   # nomes lidos na etapa 3 ("fonte<TAB>nome" por linha)
+        for cd, lista in dec[["cd_processo", "nomes_texto_fontes"]].itertuples(index=False):
+            nomes += [{"cd_processo": cd, "nome": n, "fonte": f} for f, n in (x.split("\t", 1) for x in (lista or "").split("\n") if x)]
     nomes = pd.DataFrame(nomes, columns=["cd_processo", "nome", "fonte"])
     if not nomes.empty:
         fontes = nomes.groupby(["cd_processo", "nome"])["fonte"].agg(lambda s: ";".join(dict.fromkeys(s)))
         nomes = fontes.reset_index()
+        # a busca de nomes de alguma sentença do processo passou do limite de tempo: a lista pode estar incompleta
+        estourou = dec.groupby("cd_processo")["nome_timeout"].max()
+        nomes["nome_timeout"] = nomes["cd_processo"].map(estourou).fillna(0).astype("int8")
         # só "verbo"/"punibilidade" -> descartado (63-81% eram outra pessoa)
         nomes = nomes[nomes["fonte"].str.contains("cpopg|cabecalho|qualificado")]
         nomes["no_cpopg"] = nomes["fonte"].str.contains("cpopg").astype("int8")
@@ -120,7 +138,7 @@ def main():
     para_stata(ler("eventos"), "eventos", "TJSP robo: eventos (prisao, soltura, denuncia, sentenca)")
     if not dec.empty:
         dec["ano_janela"] = pd.to_datetime(dec["data_janela"], errors="coerce").dt.year
-    para_stata(dec.drop(columns=["texto"]) if not dec.empty else dec, "decisoes", "TJSP robo: decisoes do CJPG")
+    para_stata(dec.drop(columns=["nomes_texto_fontes"]) if not dec.empty else dec, "decisoes", "TJSP robo: decisoes do CJPG")
     para_stata(partes, "partes", "TJSP robo: partes do processo")
     para_stata(nomes, "nomes_reus", "TJSP robo: nomes de reus (CPOPG + texto da sentenca)")
     for nome in ["movimentacoes", "audiencias", "historico_classes", "incidentes", "delegacia"]:

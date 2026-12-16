@@ -22,51 +22,30 @@
 # de novo.
 #
 # Cada classe × mês é conferida uma só vez (tabela cjpg_zero_mes).
-# Roda dentro do robo.bat, antes do mapa. Não rode junto com as
-# etapas 1 ou 2.
+#
+# Desde a 0.4.0 confere também os meses que a etapa 1 gravou com zero
+# pelo total do mês (linhas de cjpg_zero_mes sem conferido_em): o zero
+# do mês só fica valendo depois de uma segunda consulta, em outro
+# momento. A contagem é a da etapa 1 (total_mes), com o mesmo filtro
+# de varas.
+#
+# Roda dentro do robo.bat, antes do mapa e depois da etapa 1 de cada
+# ano. Não rode junto com as etapas 1 ou 2.
 # ============================================================
 
-import calendar
-import time
+from datetime import date
 
-import config
-from base import Esaj, RoboParado, agora, conectar, log, n_resultados
+from base import Esaj, RoboParado, agora, conectar, log
+from etapa1_cjpg import total_mes
 
 # Contagens gravadas antes deste momento usaram a leitura antiga.
 CORRECAO = "2026-12-14T14:00:00"
 
-ESQUEMA = """
-CREATE TABLE IF NOT EXISTS cjpg_zero_mes (
-    classe TEXT, mes TEXT, total_site INTEGER, soma_janelas INTEGER,
-    n_janelas_refazer INTEGER, conferido_em TEXT,
-    PRIMARY KEY (classe, mes)
-);
-"""
-
 OK = "('ok','ok_repetidas','ok_quase')"
-
-
-def total_do_mes(esaj, classe, mes):
-    ano, m = int(mes[:4]), int(mes[5:7])
-    params = {
-        "conversationId": "", "dadosConsulta.pesquisaLivre": "", "tipoNumero": "UNIFICADO",
-        "classeTreeSelection.values": classe,
-        "dadosConsulta.dtInicio": f"01/{m:02d}/{ano}",
-        "dadosConsulta.dtFim": f"{calendar.monthrange(ano, m)[1]:02d}/{m:02d}/{ano}",
-        "dadosConsulta.ordenacao": "DESC", "varasTreeSelection.values": "",
-    }
-    for _ in range(3):
-        try:
-            return n_resultados(esaj.get("cjpg/pesquisar.do", params))
-        except ValueError as e:
-            log.warning(f"  {classe} {mes}: página ilegível ({str(e)[:80]}); repetindo")
-            time.sleep(config.ESPERA_APOS_FALHA)
-    return None
 
 
 def main():
     con = conectar()
-    con.executescript(ESQUEMA)
 
     # mapa das classes: zeros antigos serão contados de novo
     apagados = 0
@@ -77,11 +56,12 @@ def main():
     if apagados:
         log.info(f"CONFERÊNCIA DOS ZEROS: {apagados} totais zero do mapa das classes serão contados de novo.")
 
-    # classe × mês com janela zero gravada antes da correção
-    conferidos = {(r[0], r[1]) for r in con.execute("SELECT classe, mes FROM cjpg_zero_mes")}
-    grupos = sorted({(r[0], r[1]) for r in con.execute(
+    # classe × mês com janela zero gravada antes da correção, ou com zero no total do mês (etapa 1)
+    conferidos = {(r[0], r[1]) for r in con.execute("SELECT classe, mes FROM cjpg_zero_mes WHERE conferido_em IS NOT NULL")}
+    grupos = sorted(({(r[0], r[1]) for r in con.execute(
         f"SELECT classe, substr(data, 1, 7) FROM cjpg_janela "
-        f"WHERE n_anunciado = 0 AND status IN {OK} AND atualizado_em < ?", (CORRECAO,))} - conferidos)
+        f"WHERE n_anunciado = 0 AND status IN {OK} AND atualizado_em < ?", (CORRECAO,))}
+        | set(con.execute("SELECT classe, mes FROM cjpg_zero_mes WHERE conferido_em IS NULL").fetchall())) - conferidos)
     log.info(f"CONFERÊNCIA DOS ZEROS: {len(grupos)} meses (classe × mês) a conferir.")
     if not grupos:
         con.close()
@@ -91,7 +71,7 @@ def main():
     n_refazer = 0
     try:
         for i, (classe, mes) in enumerate(grupos, 1):
-            total = total_do_mes(esaj, classe, mes)
+            total = total_mes(esaj, date.fromisoformat(f"{mes}-01"), classe)
             if total is None:
                 continue  # fica para a próxima rodada
             soma = con.execute(f"SELECT COALESCE(SUM(n_anunciado), 0) FROM cjpg_janela "

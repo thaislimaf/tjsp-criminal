@@ -23,6 +23,18 @@
 # "zeros do servidor sobrecarregado" de 18/11/2026 eram, ao menos em
 # parte, isso. As janelas afetadas são refeitas por conferir_zeros.py.
 #
+# TOTAL DO MÊS (0.4.0): antes de ir dia a dia, o robô consulta o total
+# do mês de cada classe. Se o mês tem zero (confirmado por uma segunda
+# consulta), as janelas do mês são gravadas com zero sem consultar os
+# dias: uma classe rara custa uma consulta por mês, e não trinta, cada
+# uma com a espera de 10 s que confirma o zero. O mês fica em
+# cjpg_zero_mes e o conferir_zeros.py o consulta de novo mais tarde,
+# porque um zero falso do servidor aqui valeria para o mês inteiro.
+#
+# REPETIDAS (0.4.0): quando a segunda passada não traz nada novo, a
+# janela ainda é percorrida em ordem crescente antes de ser aceita
+# como "ok_repetidas" (aceita com menos decisões do que o anunciado).
+#
 # Uso:
 #   python etapa1_cjpg.py --inicio 2023-09-01 --fim 2023-09-30
 #   python etapa1_cjpg.py                    (usa o período do config)
@@ -86,14 +98,49 @@ def impressao_digital(r):
     return hashlib.sha1(base.encode("utf-8")).hexdigest()
 
 
-def consultar(esaj, dia, classe, ordem="DESC"):
-    d = dia.strftime("%d/%m/%Y")
+def consultar(esaj, dia, classe, ordem="DESC", fim=None):
     params = {
         "conversationId": "", "dadosConsulta.pesquisaLivre": "", "tipoNumero": "UNIFICADO",
-        "classeTreeSelection.values": classe, "dadosConsulta.dtInicio": d, "dadosConsulta.dtFim": d,
+        "classeTreeSelection.values": classe, "dadosConsulta.dtInicio": dia.strftime("%d/%m/%Y"),
+        "dadosConsulta.dtFim": (fim or dia).strftime("%d/%m/%Y"),
         "dadosConsulta.ordenacao": ordem, "varasTreeSelection.values": VARAS,
     }
     return esaj.get("cjpg/pesquisar.do", params)
+
+
+def total_mes(esaj, dia, classe):
+    """Total anunciado da classe no mês do dia. Zero só vale se duas
+    consultas derem zero; None se a contagem não puder ser lida."""
+    ini = dia.replace(day=1)
+    fim = (ini + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+    zeros = 0
+    for _ in range(3):
+        try:
+            n = n_resultados(consultar(esaj, ini, classe, fim=fim))
+        except ValueError as e:
+            log.warning(f"  {ini:%Y-%m} {classe}: total do mês ilegível ({str(e)[:80]}); repetindo")
+            time.sleep(config.ESPERA_APOS_FALHA)
+            continue
+        if n > 0:
+            return n
+        zeros += 1
+        if zeros == 2:
+            return 0
+        time.sleep(10)
+    return None
+
+
+def passada_crescente(esaj, dia, classe, n_paginas):
+    """A janela inteira em ordem crescente: decisões que a ordem
+    decrescente repete numa página e esconde de outra podem aparecer."""
+    achadas = ler_pagina(consultar(esaj, dia, classe, ordem="ASC"))
+    for p in range(2, n_paginas + 1):
+        try:
+            achadas += ler_pagina(esaj.get("cjpg/trocarDePagina.do", {"pagina": p, "conversationId": ""},
+                                           max_tentativas=3))
+        except PaginaComErro:
+            consultar(esaj, dia, classe, ordem="ASC")
+    return {impressao_digital(r): r for r in achadas}
 
 
 def baixar_janela(esaj, dia, classe):
@@ -184,7 +231,10 @@ def baixar_janela(esaj, dia, classe):
             return list(unicos.items()), n, "ok_quase"
         if passada > 1 and passada_inteira and len(unicos) == antes:
             # passada completa sem nada novo: o site lista decisões repetidas
-            return list(unicos.items()), n, "ok_repetidas"
+            unicos.update(passada_crescente(esaj, dia, classe, n_paginas))
+            status = ("ok" if len(unicos) >= n else "ok_quase" if len(unicos) >= config.FRACAO_MINIMA * n
+                      else "ok_repetidas")
+            return list(unicos.items()), n, status
         log.info(f"  {dia} {classe}: {len(unicos)} de {n} distintas após a passada {passada}; repetindo a janela")
     return list(unicos.items()), n, "incompleta"
 
@@ -203,9 +253,19 @@ def main():
 
     esaj = Esaj()
     total, incompletas = 0, 0
+    meses = {}   # (classe, mês): total anunciado no mês
     try:
         for i, (dia, classe) in enumerate(janelas, 1):
-            linhas, n, status = baixar_janela(esaj, dia, classe)
+            mes = (classe, dia.strftime("%Y-%m"))
+            if mes not in meses:
+                meses[mes] = total_mes(esaj, dia, classe)
+                if meses[mes] == 0:
+                    with con:
+                        con.execute("INSERT OR IGNORE INTO cjpg_zero_mes (classe, mes, total_site) VALUES (?,?,0)", mes)
+            if meses[mes] == 0:
+                linhas, n, status = [], 0, "ok"   # mês sem nenhuma decisão: não consulta o dia
+            else:
+                linhas, n, status = baixar_janela(esaj, dia, classe)
             completa = status != "incompleta"
             reg = [(h, r.get("cd_processo"), r.get("id_processo"), r.get("classe"), r.get("assunto"),
                     r.get("magistrado"), r.get("comarca"), r.get("foro"), r.get("vara"),
